@@ -11,7 +11,12 @@ Then point the app at ``corpus/`` (MR_INBOX=corpus) to try the plan risk-free.
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+
+KEEP_EXTS = {
+    ".mkv", ".mp4", ".avi", ".m4v", ".ts", ".mov", ".wmv", ".mpg", ".mpeg", ".webm",
+    ".srt", ".ass", ".ssa", ".sub", ".idx", ".sup", ".vtt", ".nfo",
+}
 
 
 def main() -> None:
@@ -29,7 +34,10 @@ def main() -> None:
             continue
         if args.strip and line.startswith(args.strip):
             line = line[len(args.strip):]
-        rel = Path(line.lstrip("/"))
+        # Accept Windows lists too (dir /s /b): backslashes become folder separators.
+        rel = Path(*PureWindowsPath(line.lstrip("/\\")).parts) if "\\" in line else Path(line.lstrip("/"))
+        if rel.suffix.lower() not in KEEP_EXTS:
+            continue  # folders and junk files are not needed
         if ".." in rel.parts:
             continue
         target = (out / rel).resolve()

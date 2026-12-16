@@ -23,34 +23,54 @@ TV/The Expanse/Season 01/The Expanse S01E01 - Dulcinea.mkv
 
 Nothing moves files yet: the app is read-only until phase 3.
 
-## Run with Docker
+## Run it on your computer
 
-1. Mount your network share on the Docker host, for example at `/mnt/media`, with
-   `inbox`, `Movies` and `TV` folders inside it.
-2. `cp .env.example .env` and set `MEDIA_SHARE`, `PUID` and `PGID` (the user that owns the files).
-3. `docker compose up -d --build`
-4. Open `http://<server>:8080`.
-
-Mount the share's root as a single volume. Moves between the inbox and the library then stay on
-one filesystem, so they are instant renames rather than copies.
-
-## Run locally
+You need Python 3.12 or newer.
 
 ```
-python -m venv .venv && . .venv/bin/activate
-pip install -e '.[dev]'
-MR_INBOX=./corpus MR_MOVIES_DIR=./out/Movies MR_TV_DIR=./out/TV uvicorn mediarenamer.web:app --reload
-pytest
+git clone https://github.com/chrisstew/media-renamer
+cd media-renamer
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+source .venv/bin/activate        # macOS / Linux
+pip install -e ".[dev]"
 ```
+
+Try it on sample files first (it creates empty files, nothing real is touched):
+
+```
+media-renamer demo
+media-renamer serve --inbox demo/inbox --movies demo/Movies --tv demo/TV --open
+```
+
+Then point it at your own folders. Either pass them as flags, or copy `.env.example` to `.env`,
+fill in `MR_INBOX`, `MR_MOVIES_DIR` and `MR_TV_DIR`, and just run:
+
+```
+media-renamer serve --open       # web UI at http://localhost:8080
+media-renamer plan               # same plan, printed in the terminal
+```
+
+Useful flags for development: `serve --reload` restarts when the code changes, and
+`serve --host 0.0.0.0` lets other machines on your network open the page.
+`python -m mediarenamer ...` works the same as `media-renamer ...`. Run the tests with `pytest`.
 
 ## Try it on your real file names without risk
 
 ```
-find /mnt/media/inbox -type f > names.txt
+find /mnt/media/inbox -type f > names.txt                       # macOS / Linux
 python tools/make_corpus.py names.txt corpus/ --strip /mnt/media/inbox
+media-renamer serve --inbox corpus --movies out/Movies --tv out/TV
 ```
 
 This creates empty files with the same names, so you can preview (and later apply and undo) safely.
+On Windows, `dir /s /b M:\inbox > names.txt` produces the list.
+
+## Docker (later)
+
+`Dockerfile` and `compose.yaml` are kept for when the app is ready to live on the server.
+Mount the share's root as one volume so moves are instant renames, set `MEDIA_SHARE`, `PUID`
+and `PGID` in `.env`, then `docker compose up -d --build`.
 
 ## Settings
 
