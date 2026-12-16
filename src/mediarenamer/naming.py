@@ -47,21 +47,29 @@ def movie_stem(m: ParsedMedia, tmdb_id: int | None = None) -> str:
     return stem
 
 
+def _show_title(m: ParsedMedia, tmdb_id: int | None) -> str:
+    title = m.title or "Unknown"
+    # Without a TMDB ID, keep "(US)" so remakes don't share a folder.
+    if m.country and not tmdb_id:
+        title += f" ({m.country})"
+    return title
+
+
 def show_folder(m: ParsedMedia, show_year: int | None = None, tmdb_id: int | None = None) -> str:
-    return sanitize(_with_year(m.title or "Unknown", show_year or m.year)) + _id_tag(tmdb_id)
+    return sanitize(_with_year(_show_title(m, tmdb_id), show_year or m.year)) + _id_tag(tmdb_id)
 
 
 def season_folder(season: int) -> str:
     return f"Season {season:02d}"
 
 
-def episode_stem(m: ParsedMedia, episode_title: str | None = None) -> str:
+def episode_stem(m: ParsedMedia, episode_title: str | None = None, tmdb_id: int | None = None) -> str:
     season = m.season or 0
     eps = sorted(m.episodes)
     code = f"S{season:02d}E{eps[0]:02d}"
     if len(eps) > 1:
         code += f"-E{eps[-1]:02d}"
-    stem = f"{sanitize(m.title or 'Unknown')} {code}"
+    stem = f"{sanitize(_show_title(m, tmdb_id))} {code}"
     title = episode_title or m.episode_title
     if title:
         stem += f" - {sanitize(title)}"
@@ -85,7 +93,7 @@ def video_target(
             tv_dir
             / show_folder(m, show_year, tmdb_id)
             / season_folder(m.season or 0)
-            / (episode_stem(m, episode_title) + ext)
+            / (episode_stem(m, episode_title, tmdb_id) + ext)
         )
     return movies_dir / movie_folder(m, tmdb_id) / (movie_stem(m, tmdb_id) + ext)
 

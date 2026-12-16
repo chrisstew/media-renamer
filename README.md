@@ -17,8 +17,8 @@ TV/The Expanse/Season 01/The Expanse S01E01 - Dulcinea.mkv
 | --- | --- | --- |
 | 0 | Project, Docker setup, test corpus tool | done |
 | 1 | Scan inbox, parse names, Jellyfin naming, preview page | done |
-| 2 | TMDB matching, review controls, `[tmdbid-…]` tags | next |
-| 3 | Apply and undo with a journal | planned |
+| 2 | TMDB matching, review controls, `[tmdbid-…]` tags | done |
+| 3 | Apply and undo with a journal | next |
 | 4 | Go live, Jellyfin rescan after apply | planned |
 
 Nothing moves files yet: the app is read-only until phase 3.
@@ -55,6 +55,22 @@ Useful flags for development: `serve --reload` restarts when the code changes, a
 `serve --host 0.0.0.0` lets other machines on your network open the page.
 `python -m mediarenamer ...` works the same as `media-renamer ...`. Run the tests with `pytest`.
 
+## TMDB matching
+
+Get a free key at <https://www.themoviedb.org/settings/api> (either the "API Key" or the longer
+"API Read Access Token" works) and add it to `.env` as `TMDB_API_KEY=...`.
+
+With a key, each file is looked up on TMDB:
+
+* Names, years and episode titles come from TMDB, and folders and files get a `[tmdbid-…]` tag.
+* A match is accepted automatically only when it is clearly the best (score of 85% or more, and
+  10 points ahead of the next one). Otherwise the row says **needs review**. Pick one of the
+  suggestions, or paste a TMDB ID or link, under **Pick a match**.
+* Your choice is remembered for that title, so every episode of a show follows it. You can undo
+  it with **Forget my choice**.
+* Responses are cached in `data/media-renamer.db`, so only the first scan of a big folder is
+  slow. A bad key or no network shows a warning and falls back to the file names.
+
 ## Try it on your real file names without risk
 
 ```
@@ -81,6 +97,8 @@ and `PGID` in `.env`, then `docker compose up -d --build`.
 | `MR_MOVIES_DIR` | `$MR_MEDIA_ROOT/Movies` | Movie library |
 | `MR_TV_DIR` | `$MR_MEDIA_ROOT/TV` | TV library |
 | `MR_MIN_VIDEO_SIZE_MB` | `0` | Skip videos smaller than this |
-| `TMDB_API_KEY` | none | Needed from phase 2 |
+| `TMDB_API_KEY` | none | Turns on TMDB matching |
+| `MR_TMDB_LANGUAGE` | `en-US` | Language for titles and episode names |
+| `MR_DATA_DIR` | `./data` | Where the database (cache, choices) is kept |
 
-This product uses the TMDB API but is not endorsed or certified by TMDB (from phase 2).
+This product uses the TMDB API but is not endorsed or certified by TMDB.

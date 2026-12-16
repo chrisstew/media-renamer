@@ -57,12 +57,22 @@ def cmd_serve(args: argparse.Namespace) -> None:
 
 def cmd_plan(args: argparse.Namespace) -> None:
     from .planner import build_plan
+    from .store import Store
+    from .tmdb import TMDBClient
 
     _apply_overrides(args)
     s = Settings.from_env()
     if not s.inbox.is_dir():
         sys.exit(f"Inbox folder not found: {s.inbox}")
-    plan = build_plan(s)
+    store = client = None
+    if s.tmdb_api_key:
+        store = Store(s.data_dir / "media-renamer.db")
+        client = TMDBClient(s.tmdb_api_key, store, language=s.tmdb_language)
+    else:
+        print("TMDB matching is off (no TMDB_API_KEY).\n")
+    plan = build_plan(s, client, store)
+    for w in plan.warnings:
+        print(f"WARNING: {w}")
     for item in plan.items:
         reasons = f"  ({'; '.join(item.reasons)})" if item.reasons else ""
         print(f"[{item.status}]{reasons}")

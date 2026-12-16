@@ -39,6 +39,18 @@
   details { margin-top:22px; }
   .error { padding:16px; border:1px solid var(--conflict); border-radius:8px; color:var(--conflict); }
   .empty { color:var(--muted); padding:20px 0; }
+  .warn { padding:10px 14px; border:1px solid var(--review); border-radius:8px; color:var(--review); margin-bottom:12px; }
+  .note { padding:10px 14px; border:1px dashed var(--line); border-radius:8px; color:var(--muted); margin-bottom:12px; }
+  .match { font-size:12.5px; }
+  .match a { color:inherit; }
+  .how { font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:0 6px; margin-left:4px; }
+  .fix summary { cursor:pointer; color:var(--muted); font-size:12px; margin-top:4px; }
+  .fix form { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; align-items:center; }
+  .fix select, .fix input { font:inherit; font-size:12.5px; padding:3px 6px; border:1px solid var(--line); border-radius:6px;
+                            background:var(--card); color:var(--fg); max-width:320px; }
+  .fix button { font:inherit; font-size:12.5px; padding:3px 10px; border:1px solid var(--line); border-radius:6px;
+                background:var(--card); color:var(--fg); cursor:pointer; }
+  footer { color:var(--muted); font-size:12px; padding:0 28px 24px; }
 </style>
 </head>
 <body>
@@ -50,6 +62,8 @@
 {% if error %}
   <div class="error">{{ error }}</div>
 {% else %}
+  {% for w in warnings %}<div class="warn">{{ w }} Showing names from the file names only.</div>{% endfor %}
+  {% if not matching %}<div class="note">TMDB matching is off. Add <code>TMDB_API_KEY</code> to your <code>.env</code> to look up titles, years, episode names and TMDB IDs.</div>{% endif %}
   <div class="bar">
     <button class="filter" data-f="all" aria-pressed="true">All {{ rows|length }}</button>
     <button class="filter" data-f="ready" aria-pressed="false">Ready {{ counts['ready'] }}</button>
@@ -62,7 +76,7 @@
   </div>
   {% if rows %}
   <table>
-    <thead><tr><th>Status</th><th>Current</th><th></th><th>New name</th></tr></thead>
+    <thead><tr><th>Status</th><th>Current</th><th></th><th>New name</th>{% if matching %}<th>TMDB match</th>{% endif %}</tr></thead>
     {% for row in rows %}
     {% set cls = row.status|replace(' ', '-') %}
     <tbody class="item" data-status="{{ cls }}">
@@ -74,6 +88,28 @@
         <td class="path">{{ m.source }}</td>
         <td class="arrow">→</td>
         <td class="path">{{ m.target }}</td>
+        {% if matching %}<td class="match">{% if loop.first and row.match %}{% set mt = row.match %}
+          {% if mt.chosen %}<a href="https://www.themoviedb.org/{{ mt.kind }}/{{ mt.chosen.tmdb_id }}" target="_blank" rel="noopener">{{ mt.chosen.title }}{% if mt.chosen.year %} ({{ mt.chosen.year }}){% endif %}</a><span class="how">{{ 'auto' if mt.how == 'auto' else 'your choice' }}</span>
+          {% else %}<span class="reasons">no match yet</span>{% endif %}
+          <details class="fix"{% if not mt.chosen %} open{% endif %}>
+            <summary>{{ 'Change' if mt.chosen else 'Pick a match' }}</summary>
+            {% if mt.candidates %}
+            <form method="post" action="/choose">
+              <input type="hidden" name="key" value="{{ mt.key }}"><input type="hidden" name="kind" value="{{ mt.kind }}">
+              <select name="tmdb_id">{% for c in mt.candidates %}<option value="{{ c.tmdb_id }}"{% if mt.chosen and c.tmdb_id == mt.chosen.tmdb_id %} selected{% endif %}>{{ c.title }}{% if c.year %} ({{ c.year }}){% endif %} · {{ '%.0f'|format(c.score * 100) }}%</option>{% endfor %}</select>
+              <button>Use</button>
+            </form>
+            {% endif %}
+            <form method="post" action="/choose">
+              <input type="hidden" name="key" value="{{ mt.key }}"><input type="hidden" name="kind" value="{{ mt.kind }}">
+              <input name="manual" placeholder="TMDB ID or link" size="16"><button>Use</button>
+              <a href="https://www.themoviedb.org/search/{{ mt.kind }}?query={{ row.search|urlencode }}" target="_blank" rel="noopener">search TMDB</a>
+            </form>
+            {% if mt.how == 'chosen' %}
+            <form method="post" action="/forget"><input type="hidden" name="key" value="{{ mt.key }}"><button>Forget my choice</button></form>
+            {% endif %}
+          </details>
+        {% endif %}</td>{% endif %}
       </tr>
       {% endfor %}
     </tbody>
@@ -92,6 +128,7 @@
   {% endif %}
 {% endif %}
 </main>
+{% if matching %}<footer>This product uses the TMDB API but is not endorsed or certified by TMDB.</footer>{% endif %}
 <script>
   document.querySelectorAll('.filter').forEach(b => b.addEventListener('click', () => {
     document.querySelectorAll('.filter').forEach(x => x.setAttribute('aria-pressed', x === b));

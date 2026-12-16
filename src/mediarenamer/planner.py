@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from . import naming
 from .config import Settings
+from .matcher import Match, match
 from .parser import ParsedMedia, parse
 from .scanner import MediaGroup, scan
+from .store import Store
+from .tmdb import TMDBClient, TMDBError
 
 READY = "ready"
 REVIEW = "needs review"
@@ -30,6 +34,7 @@ class PlanItem:
     moves: list[Move]
     status: str
     reasons: list[str] = field(default_factory=list)
+    match: Match | None = None
 
     @property
     def video(self) -> Move:
@@ -40,6 +45,7 @@ class PlanItem:
             "status": self.status,
             "reasons": self.reasons,
             "parsed": asdict(self.parsed),
+            "match": asdict(self.match) if self.match else None,
             "moves": [
                 {"source": str(m.source), "target": str(m.target), "kind": m.kind} for m in self.moves
             ],
@@ -50,6 +56,8 @@ class PlanItem:
 class Plan:
     items: list[PlanItem]
     skipped: list[tuple[Path, str]]
+    warnings: list[str] = field(default_factory=list)
+    matching: bool = False
 
     def counts(self) -> dict[str, int]:
         c = Counter(i.status for i in self.items)
@@ -58,6 +66,8 @@ class Plan:
     def to_dict(self) -> dict:
         return {
             "counts": self.counts(),
+            "matching": self.matching,
+            "warnings": self.warnings,
             "items": [i.to_dict() for i in self.items],
             "skipped": [{"path": str(p), "reason": r} for p, r in self.skipped],
         }
@@ -89,22 +99,71 @@ def _dedupe_sidecar_targets(moves: list[Move]) -> None:
             m.target = m.target.with_name(f"{m.target.stem}.{n}{m.target.suffix}")
 
 
-def build_plan(settings: Settings) -> Plan:
-    result = scan(settings.inbox, settings.min_video_size_mb)
-    items: list[PlanItem] = []
-    for group in result.groups:
-        parsed = parse(group.relative_hint)
-        target = naming.video_target(
-            parsed, group.video.suffix, settings.movies_dir, settings.tv_dir
+def _episode_title(titles: list[str]) -> str | None:
+    titles = [t for t in titles if t]
+    if not titles:
+        return None
+    unique = list(dict.fromkeys(titles))
+    return unique[0] if len(unique) == 1 else " + ".join(unique)
+
+
+def _target(parsed: ParsedMedia, m: Match | None, ext: str, s: Settings) -> Path:
+    if m is None or m.chosen is None:
+        return naming.video_target(parsed, ext, s.movies_dir, s.tv_dir)
+    c = m.chosen
+    if parsed.kind == "episode":
+        named = replace(parsed, title=c.title)
+        return naming.video_target(
+            named, ext, s.movies_dir, s.tv_dir,
+            tmdb_id=c.tmdb_id, show_year=c.year,
+            episode_title=_episode_title(m.episode_titles) or parsed.episode_title,
         )
+    named = replace(parsed, title=c.title, year=c.year or parsed.year)
+    return naming.video_target(named, ext, s.movies_dir, s.tv_dir, tmdb_id=c.tmdb_id)
+
+
+def build_plan(
+    settings: Settings,
+    client: TMDBClient | None = None,
+    store: Store | None = None,
+    workers: int = 8,
+) -> Plan:
+    result = scan(settings.inbox, settings.min_video_size_mb)
+    parsed_all = [(g, parse(g.relative_hint)) for g in result.groups]
+    warnings: list[str] = []
+
+    matches: list[Match | None] = [None] * len(parsed_all)
+    if client is not None and store is not None:
+        def run(p: ParsedMedia) -> Match | str:
+            try:
+                return match(p, client, store)
+            except TMDBError as e:
+                return str(e)
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for i, res in enumerate(pool.map(run, [p for _, p in parsed_all])):
+                if isinstance(res, str):
+                    if res not in warnings:
+                        warnings.append(res)
+                else:
+                    matches[i] = res
+
+    items: list[PlanItem] = []
+    for (group, parsed), m in zip(parsed_all, matches):
+        target = _target(parsed, m, group.video.suffix, settings)
         moves = [Move(group.video, target, "video")] + _sidecar_moves(group, target)
         _dedupe_sidecar_targets(moves)
-        problems = parsed.problems
-        items.append(PlanItem(parsed, moves, REVIEW if problems else READY, problems))
+        problems = list(parsed.problems)
+        if m is not None:
+            if m.chosen is not None:
+                # A TMDB match supplies the year the file name lacked.
+                problems = [p for p in problems if p != "no year found"]
+            problems += [p for p in m.problems if p not in problems]
+        items.append(PlanItem(parsed, moves, REVIEW if problems else READY, problems, m))
 
     _mark_conflicts(items)
     items.sort(key=lambda i: (i.parsed.kind, str(i.video.target).lower()))
-    return Plan(items, result.skipped)
+    return Plan(items, result.skipped, warnings, matching=client is not None)
 
 
 def _mark_conflicts(items: list[PlanItem]) -> None:

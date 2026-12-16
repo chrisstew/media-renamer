@@ -17,6 +17,7 @@ class ParsedMedia:
     episode_title: str | None = None
     edition: str | None = None
     part: int | None = None
+    country: str | None = None  # "US" in "The Office (US)"; separates remakes
 
     @property
     def problems(self) -> list[str]:
@@ -73,9 +74,8 @@ def parse(relative_path: str) -> ParsedMedia:
             edition = str(episode_title)
         episode_title = None
 
-    if kind == "episode" and g.get("country") and title:
-        # "The Office (US)" -> keep the country, it separates remakes.
-        title = f"{title} ({g['country'].alpha2})"
+    country = g.get("country")
+    country = country.alpha2 if country is not None and kind == "episode" else None
 
     return ParsedMedia(
         kind=kind,
@@ -86,4 +86,5 @@ def parse(relative_path: str) -> ParsedMedia:
         episode_title=str(episode_title) if episode_title else None,
         edition=str(edition) if edition else None,
         part=int(part) if part else None,
+        country=country,
     )

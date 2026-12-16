@@ -15,7 +15,9 @@ def make(root: Path, *paths: str) -> None:
 
 
 def settings(tmp_path: Path) -> Settings:
-    return Settings(inbox=tmp_path / "inbox", movies_dir=tmp_path / "Movies", tv_dir=tmp_path / "TV")
+    return Settings(
+        inbox=tmp_path / "inbox", movies_dir=tmp_path / "Movies", tv_dir=tmp_path / "TV", data_dir=tmp_path / "data"
+    )
 
 
 def test_movie_with_sidecars_and_extras(tmp_path):
@@ -70,7 +72,7 @@ def test_conflicts(tmp_path):
 
 def test_plan_touches_nothing(tmp_path):
     make(tmp_path / "inbox", "Dune.2021.mkv")
-    before = sorted(p for p in tmp_path.rglob("*"))
+    before = sorted(p for p in tmp_path.rglob("*"))  # no TMDB, so no database either
     build_plan(settings(tmp_path))
     assert sorted(p for p in tmp_path.rglob("*")) == before
 

@@ -31,6 +31,8 @@ class Settings:
     tv_dir: Path
     min_video_size_mb: int = 0
     tmdb_api_key: str | None = None
+    data_dir: Path = Path("data")  # SQLite database: TMDB cache, your choices, undo journal
+    tmdb_language: str = "en-US"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -47,4 +49,6 @@ class Settings:
             tv_dir=path("MR_TV_DIR", root / "TV"),
             min_video_size_mb=int(os.environ.get("MR_MIN_VIDEO_SIZE_MB") or "0"),
             tmdb_api_key=os.environ.get("TMDB_API_KEY") or None,
+            data_dir=path("MR_DATA_DIR", Path("data")),
+            tmdb_language=os.environ.get("MR_TMDB_LANGUAGE") or "en-US",
         )
