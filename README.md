@@ -76,6 +76,21 @@ The same from the terminal: `media-renamer apply`, `media-renamer cleanup`, `med
 **First time on real files:** try it on the demo or a copy first, then on a small part of your
 inbox, and check the result in Jellyfin before doing the rest.
 
+## Library: tidy what you already have
+
+The **Library** tab scans your existing Movies and TV folders instead of the inbox and renames or
+re-folders files in place. Nothing is moved out of the library, and it uses the same preview,
+review, duplicate choice and undo as the inbox.
+
+- Files that are already named right are hidden; the count is shown at the top.
+- Loose artwork (posters, fanart) in a folder moves with the video to its new folder.
+- Renames that only change upper/lower case work on Windows shares too.
+- Folders left empty after a move are removed (and put back by Undo).
+- Two copies of the same movie or episode are flagged as **duplicate** and you pick which one to
+  keep; the other goes to the trash only when you Apply.
+
+From the terminal: `media-renamer plan --library` and `media-renamer apply --library`.
+
 ## Duplicates
 
 If a movie or episode is already in your library (even in a folder named without the year or

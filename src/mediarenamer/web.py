@@ -50,7 +50,7 @@ def _summary(moves) -> str:
     counts: dict[str, int] = {}
     for mv in moves:
         counts[mv.kind] = counts.get(mv.kind, 0) + 1
-    words = {"subtitle": "subtitle", "nfo": "NFO file", "extra": "extra"}
+    words = {"subtitle": "subtitle", "nfo": "NFO file", "extra": "extra", "artwork": "artwork file"}
     return " · ".join(f"{n} {words.get(k, k)}{'s' if n > 1 else ''}" for k, n in counts.items())
 
 
@@ -65,40 +65,48 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
     app.state.client = client
     app.state.notice = None  # last Jellyfin result, shown once on History
 
-    def plan():
-        return build_plan(app.state.settings, app.state.client, app.state.store)
+    def plan(mode: str = "inbox"):
+        return build_plan(app.state.settings, app.state.client, app.state.store, mode=mode)
+
+    def back(request: Request) -> RedirectResponse:
+        """Return to the page the form was on (Inbox or Library)."""
+        ref = request.headers.get("referer", "")
+        return RedirectResponse("/library" if "/library" in ref else "/", status_code=303)
 
     @app.get("/healthz")
     def healthz() -> dict:
         return {"ok": True}
 
     @app.get("/api/plan")
-    def api_plan() -> dict:
-        return plan().to_dict()
+    def api_plan(mode: str = "inbox") -> dict:
+        return plan("library" if mode == "library" else "inbox").to_dict()
 
     @app.post("/choose")
-    def choose(key: str = Form(...), kind: str = Form(...), tmdb_id: str = Form(""), manual: str = Form("")):
+    def choose(request: Request, key: str = Form(...), kind: str = Form(...), tmdb_id: str = Form(""), manual: str = Form("")):
         # The box accepts a TMDB ID or a pasted TMDB link such as
         # https://www.themoviedb.org/movie/438631-dune
         raw = manual.strip() or tmdb_id.strip()
         found = re.search(r"(?:/(?:movie|tv)/)?(\d+)", raw)
         if found and kind in ("movie", "tv"):
             app.state.store.set_choice(key, kind, int(found.group(1)))
-        return RedirectResponse("/", status_code=303)
+        return back(request)
 
     @app.post("/forget")
-    def forget(key: str = Form(...)):
+    def forget(request: Request, key: str = Form(...)):
         app.state.store.forget_choice(key)
-        return RedirectResponse("/", status_code=303)
+        return back(request)
 
     @app.post("/apply")
-    def apply(ids: Annotated[list[str], Form()] = []):  # noqa: B006 (FastAPI form default)
+    def apply(ids: Annotated[list[str], Form()] = [], mode: str = Form("inbox")):  # noqa: B006
         s: Settings = app.state.settings
+        mode = "library" if mode == "library" else "inbox"
+        home = RedirectResponse("/library" if mode == "library" else "/", status_code=303)
         if not ids:
-            return RedirectResponse("/", status_code=303)
-        result = apply_plan(plan(), app.state.store, s.inbox, only=set(ids))
+            return home
+        roots = [s.movies_dir, s.tv_dir] if mode == "library" else [s.inbox]
+        result = apply_plan(plan(mode), app.state.store, roots, only=set(ids))
         if result.run_id is None:
-            return RedirectResponse("/", status_code=303)
+            return home
         jf = ""
         if result.moved and s.jellyfin_url and s.jellyfin_api_key:
             ok, msg = refresh_library(s.jellyfin_url, s.jellyfin_api_key)
@@ -107,9 +115,9 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
         return RedirectResponse(f"/history?run={result.run_id}{jf}", status_code=303)
 
     @app.post("/decide")
-    def decide(item: str = Form(...), choice: str = Form(...)):
+    def decide(request: Request, item: str = Form(...), choice: str = Form(...)):
         app.state.store.set_decision(item, choice if choice in ("replace", "keep") else None)
-        return RedirectResponse("/", status_code=303)
+        return back(request)
 
     @app.post("/cleanup")
     def cleanup():
@@ -177,15 +185,39 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
+        return render(request, "inbox")
+
+    @app.get("/library", response_class=HTMLResponse)
+    def library(request: Request):
+        return render(request, "library")
+
+    def render(request: Request, mode: str):
         s: Settings = app.state.settings
-        ctx = {"settings": s, "matching": app.state.client is not None, "error": None, "page": "inbox"}
-        if not s.inbox.is_dir():
+        ctx = {"settings": s, "matching": app.state.client is not None, "error": None, "page": mode,
+               "mode": mode}
+        if mode == "inbox" and not s.inbox.is_dir():
             ctx["error"] = f"Inbox folder not found: {s.inbox}"
             return TEMPLATES.TemplateResponse(request, "index.html", ctx)
-        p = plan()
+        if mode == "library" and not (s.movies_dir.is_dir() or s.tv_dir.is_dir()):
+            ctx["error"] = f"Neither {s.movies_dir} nor {s.tv_dir} exists yet."
+            return TEMPLATES.TemplateResponse(request, "index.html", ctx)
+        p = plan(mode)
         inbox = s.inbox.resolve()
+        libs = [s.movies_dir.resolve().parent, s.tv_dir.resolve().parent, s.movies_dir.parent, s.tv_dir.parent]
+        src_roots = [inbox, s.inbox] if mode == "inbox" else libs
+
+        def src(path: Path) -> str:
+            return _rel(path, *src_roots)
+
+        def dst(path: Path) -> str:
+            if path.is_relative_to(s.trash_dir.resolve()):
+                return "Trash/" + _rel(path, s.trash_dir.resolve()).split("/", 2)[-1]
+            return _rel(path, *libs)
+
         rows = []
         for item in p.items:
+            if mode == "library" and item.status == "unchanged":
+                continue  # already tidy: counted in the tile, not listed
             m = item.match
             rows.append(
                 {
@@ -202,15 +234,11 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
                         "candidates": m.candidates,
                     },
                     "moves": [
-                        {
-                            "kind": mv.kind,
-                            "source": _rel(mv.source, inbox, s.inbox),
-                            "target": _rel(mv.target, s.movies_dir.parent, s.tv_dir.parent),
-                        }
+                        {"kind": mv.kind, "source": src(mv.source), "target": dst(mv.target)}
                         for mv in item.moves
                     ],
                     "new_name": item.target.name,
-                    "new_folder": _rel(item.target.parent, s.movies_dir.parent, s.tv_dir.parent),
+                    "new_folder": dst(item.target.parent),
                     "decision": item.decision,
                     "dupes": [
                         {"name": d.path.name, "res": d.quality.resolution, "size": d.quality.size}
@@ -219,22 +247,25 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
                     "new_q": None if item.new_quality is None else {
                         "res": item.new_quality.resolution, "size": item.new_quality.size
                     },
-                    "old_name": _rel(item.video.source, inbox, s.inbox),
-                    "extras": _summary([mv for mv in item.moves if mv.kind in ("subtitle", "nfo", "extra")]),
+                    "old_name": src(item.source),
+                    "extras": _summary(
+                        [mv for mv in item.moves if mv.kind in ("subtitle", "nfo", "extra", "artwork")]
+                    ),
                 }
             )
-        cmoves, cempty = cleanup_moves(p, s)
+        cleanup = {"files": [], "folders": []}
+        if mode == "inbox":
+            cmoves, cempty = cleanup_moves(p, s)
+            cleanup = {"files": [src(m.source) for m in cmoves], "folders": [src(d) for d in cempty]}
         ctx.update(
-            cleanup={
-                "files": [_rel(m.source, inbox, s.inbox) for m in cmoves],
-                "folders": [_rel(d, inbox, s.inbox) for d in cempty],
-            },
+            cleanup=cleanup,
             rows=rows,
             counts=p.counts(),
             warnings=p.warnings,
             # Leftovers are listed separately; these are kept because they might matter.
-            skipped=[
-                {"path": _rel(x, inbox, s.inbox), "reason": r}
+            # In the library, artwork and metadata are normal, so nothing is listed.
+            skipped=[] if mode == "library" else [
+                {"path": src(x), "reason": r}
                 for x, r in p.skipped
                 if not r.startswith(CLEANABLE_REASONS)
             ],

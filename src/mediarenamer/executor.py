@@ -36,6 +36,13 @@ class RunResult:
 
 def _move_file(source: Path, target: Path) -> None:
     if target.exists():
+        if str(source) != str(target) and _same_file(source, target):
+            # Case-only rename on a case-insensitive drive (Windows, most SMB shares):
+            # go through a temporary name so the new spelling sticks.
+            tmp = source.with_name(source.name + ".renaming")
+            os.rename(source, tmp)
+            os.rename(tmp, target)
+            return
         raise FileExistsError(f"{target} already exists")
     try:
         os.rename(source, target)
@@ -54,6 +61,13 @@ def _move_file(source: Path, target: Path) -> None:
         raise FileExistsError(f"{target} already exists")
     os.rename(partial, target)
     source.unlink()
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 def _make_parents(path: Path, run_id: int, store: Store) -> None:
@@ -83,7 +97,7 @@ def _remove_empty_dirs(start: Path, stop_at: Path) -> None:
         d = d.parent
 
 
-def apply_plan(plan: Plan, store: Store, inbox: Path, only: set[str] | None = None) -> RunResult:
+def apply_plan(plan: Plan, store: Store, inbox: Path | list[Path], only: set[str] | None = None) -> RunResult:
     """Move every ready item (or only those whose ``item_id`` is in ``only``)."""
     chosen = [i for i in plan.items if i.status == READY and (only is None or item_id(i) in only)]
     result = _run([m for i in chosen for m in i.moves], store, inbox, "apply")
@@ -108,7 +122,8 @@ def _try_rmdir(d: Path) -> None:
         pass
 
 
-def _run(moves: list[Move], store: Store, inbox: Path, kind: str) -> RunResult:
+def _run(moves: list[Move], store: Store, inbox: Path | list[Path], kind: str) -> RunResult:
+    roots = [inbox] if isinstance(inbox, Path) else list(inbox)
     result = RunResult(run_id=None)
     if not moves:
         return result
@@ -131,7 +146,10 @@ def _run(moves: list[Move], store: Store, inbox: Path, kind: str) -> RunResult:
             continue
         store.set_move_state(run_id, seq, "done")
         result.moved += 1
-        _remove_empty_dirs(mv.source.parent, inbox)
+        for root in roots:
+            if mv.source.parent.resolve().is_relative_to(root.resolve()):
+                _remove_empty_dirs(mv.source.parent, root)
+                break
         if mv.kind == "replaced":
             _try_rmdir(mv.source.parent)  # the old copy's library folder, if now empty
     store.finish_run(run_id)

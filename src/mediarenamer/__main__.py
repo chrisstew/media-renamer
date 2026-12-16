@@ -79,7 +79,7 @@ def _print_plan(plan, s: Settings) -> None:
         reasons = f"  ({'; '.join(item.reasons)})" if item.reasons else ""
         print(f"[{item.status}]{reasons}")
         for m in item.moves:
-            print(f"    {m.source.relative_to(s.inbox.resolve())}\n      -> {m.target}")
+            print(f"    {m.source}\n      -> {m.target}")
     for path, reason in plan.skipped:
         print(f"[skipped: {reason}] {path}")
     print("\n" + ", ".join(f"{k}: {v}" for k, v in plan.counts().items()))
@@ -88,16 +88,17 @@ def _print_plan(plan, s: Settings) -> None:
 def cmd_plan(args: argparse.Namespace) -> None:
     from .planner import build_plan
 
-    s, store, client = _setup(args)
-    _print_plan(build_plan(s, client, store), s)
+    s, store, client = _setup(args, need_inbox=not args.library)
+    _print_plan(build_plan(s, client, store, mode="library" if args.library else "inbox"), s)
 
 
 def cmd_apply(args: argparse.Namespace) -> None:
     from .executor import apply_plan
     from .planner import build_plan
 
-    s, store, client = _setup(args)
-    plan = build_plan(s, client, store)
+    s, store, client = _setup(args, need_inbox=not args.library)
+    mode = "library" if args.library else "inbox"
+    plan = build_plan(s, client, store, mode=mode)
     _print_plan(plan, s)
     ready = plan.counts()["ready"]
     if not ready:
@@ -106,7 +107,8 @@ def cmd_apply(args: argparse.Namespace) -> None:
     if not args.yes and input(f"\nMove {ready} ready item(s) into the library? [y/N] ").strip().lower() != "y":
         print("Cancelled, nothing moved.")
         return
-    result = apply_plan(plan, store, s.inbox)
+    roots = [s.movies_dir, s.tv_dir] if mode == "library" else [s.inbox]
+    result = apply_plan(plan, store, roots)
     print(f"Run #{result.run_id}: moved {result.moved} file(s).")
     for path, err in result.failed:
         print(f"  FAILED {path}: {err}")
@@ -198,10 +200,12 @@ def main(argv: list[str] | None = None) -> None:
 
     p = sub.add_parser("plan", help="print the rename plan in the terminal")
     folders(p)
+    p.add_argument("--library", action="store_true", help="tidy the Movies and TV folders instead of the inbox")
     p.set_defaults(func=cmd_plan)
 
     p = sub.add_parser("apply", help="move ready items into the library (asks first)")
     folders(p)
+    p.add_argument("--library", action="store_true", help="tidy the Movies and TV folders instead of the inbox")
     p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     p.set_defaults(func=cmd_apply)
 

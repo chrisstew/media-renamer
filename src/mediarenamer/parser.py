@@ -77,9 +77,14 @@ def parse(relative_path: str) -> ParsedMedia:
     country = g.get("country")
     country = country.alpha2 if country is not None and kind == "episode" else None
 
+    title = str(title) if title else None
+    if title and title.islower():
+        # "dune" from "dune.2021.mkv" reads better as "Dune" (TMDB, when on, has the real title).
+        title = " ".join(w[:1].upper() + w[1:] for w in title.split(" "))
+
     return ParsedMedia(
         kind=kind,
-        title=str(title) if title else None,
+        title=title,
         year=int(year) if year else None,
         season=seasons[0] if seasons else None,
         episodes=episodes,

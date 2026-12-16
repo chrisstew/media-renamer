@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
@@ -84,6 +85,7 @@ class Plan:
     skipped: list[tuple[Path, str]]
     warnings: list[str] = field(default_factory=list)
     matching: bool = False
+    mode: str = "inbox"
 
     def counts(self) -> dict[str, int]:
         c = Counter(i.status for i in self.items)
@@ -166,14 +168,54 @@ def _target(parsed: ParsedMedia, m: Match | None, ext: str, s: Settings) -> Path
     return naming.video_target(named, ext, s.movies_dir, s.tv_dir, tmdb_id=c.tmdb_id)
 
 
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _scan_sources(settings: Settings, mode: str):
+    """(group, parsed, forced kind) for every video, plus skipped files and the scan roots."""
+    if mode == "library":
+        roots = [(settings.movies_dir, "movie"), (settings.tv_dir, "episode")]
+    else:
+        roots = [(settings.inbox, None)]
+    found, skipped = [], []
+    for root, kind in roots:
+        if not root.is_dir():
+            continue
+        result = scan(root, settings.min_video_size_mb)
+        skipped += result.skipped
+        for g in result.groups:
+            found.append((g, _parse_for(g.relative_hint, kind)))
+    return found, skipped, [r for r, _ in roots]
+
+
+def _parse_for(rel: str, kind: str | None) -> ParsedMedia:
+    """In the library, a file in Movies is a movie and a file in TV is an episode,
+    whatever the file name suggests."""
+    p = parse(rel)
+    if kind == "movie" and p.kind == "episode":
+        p = replace(p, kind="movie", season=None, episodes=[], episode_title=None, country=None)
+    elif kind == "episode" and p.kind == "movie":
+        p = replace(p, kind="episode")
+    return p
+
+
 def build_plan(
     settings: Settings,
     client: TMDBClient | None = None,
     store: Store | None = None,
     workers: int = 8,
+    mode: str = "inbox",
 ) -> Plan:
-    result = scan(settings.inbox, settings.min_video_size_mb)
-    parsed_all = [(g, parse(g.relative_hint)) for g in result.groups]
+    """``mode="inbox"`` plans moves from the inbox into the library.
+    ``mode="library"`` plans renames inside the Movies and TV folders themselves."""
+    # Absolute paths throughout, so "already named right" can be spotted by comparing names.
+    settings = replace(settings, inbox=settings.inbox.resolve(), movies_dir=settings.movies_dir.resolve(),
+                       tv_dir=settings.tv_dir.resolve())
+    parsed_all, skipped, roots = _scan_sources(settings, mode)
     warnings: list[str] = []
 
     matches: list[Match | None] = [None] * len(parsed_all)
@@ -194,12 +236,17 @@ def build_plan(
 
     stamp = trash_stamp()
     trash = settings.trash_dir / stamp
-    sources = {g.video.resolve() for g in result.groups}
+    libs = (settings.movies_dir, settings.tv_dir)
+    targets = [_target(p, m, g.video.suffix, settings) for (g, p), m in zip(parsed_all, matches)]
+    # Where each scanned video is headed. A library file that is moving somewhere else
+    # (say part 2 of a split movie) is not a duplicate of this one.
+    heading = {g.video.resolve(): t for (g, _), t in zip(parsed_all, targets)}
     items: list[PlanItem] = []
-    for (group, parsed), m in zip(parsed_all, matches):
-        target = _target(parsed, m, group.video.suffix, settings)
+    for (group, parsed), m, target in zip(parsed_all, matches, targets):
         moves = [Move(group.video, target, "video")] + _sidecar_moves(group, target)
         _dedupe_sidecar_targets(moves)
+        # Files already at their right name don't move (this is most of a tidy library).
+        moves = [mv for mv in moves if str(mv.source) != str(mv.target)]
         problems = list(parsed.problems)
         if m is not None:
             if m.chosen is not None:
@@ -208,55 +255,107 @@ def build_plan(
             problems += [p for p in m.problems if p not in problems]
         item = PlanItem(parsed, moves, REVIEW if problems else READY, problems, m,
                         source=group.video, target=target)
+        if not moves:
+            item.status, item.reasons = UNCHANGED, []
+            items.append(item)
+            continue
 
-        dupes = existing_copies(target, parsed.kind == "episode", exclude=sources)
-        if dupes and not (len(dupes) == 1 and dupes[0].resolve() == group.video.resolve()):
+        dupes = [
+            d for d in existing_copies(target, parsed.kind == "episode", exclude={group.video.resolve()})
+            if d.resolve() not in heading or heading[d.resolve()] == target or str(d) == str(heading[d.resolve()])
+        ]
+        if dupes:
             item.new_quality = quality(group.video, group.relative_hint)
             item.duplicates = [Duplicate(d, quality(d)) for d in dupes]
             item.decision = store.get_decision(item.id) if store is not None else None
-            libs = (settings.movies_dir, settings.tv_dir)
             if item.decision == "replace":
                 item.moves = [
                     Move(d, trash / "replaced" / _under(d, *libs), "replaced") for d in dupes
                 ] + item.moves
             elif item.decision == "keep":
                 item.moves = [
-                    Move(mv.source, trash / "discarded" / _under(mv.source, settings.inbox), "discarded")
-                    for mv in item.moves
+                    Move(mv.source, trash / "discarded" / _under(mv.source, *roots), "discarded")
+                    for mv in [Move(group.video, target, "video")] + _sidecar_moves(group, target)
                 ]
             elif item.status == READY:
                 item.status = DUPLICATE
                 item.reasons.append("already in your library")
         items.append(item)
 
+    # A library file that another item is replacing goes to the trash with that item,
+    # so it has nothing left to do itself.
+    replaced = {mv.source for i in items for mv in i.moves if mv.kind == "replaced"}
+    for i in items:
+        if i.source in replaced and i.status != UNCHANGED:
+            i.status, i.reasons, i.moves = UNCHANGED, ["replaced by another copy"], []
+
+    if mode == "library":
+        skipped = _carry_folder_files(items, skipped)
     _mark_conflicts(items)
     # Things that need you first, then the rest by name.
     rank = {REVIEW: 0, DUPLICATE: 1, CONFLICT: 2, READY: 3, UNCHANGED: 4}
-    items.sort(key=lambda i: (rank[i.status], i.parsed.kind, str(i.video.target).lower()))
-    return Plan(items, result.skipped, warnings, matching=client is not None)
+    items.sort(key=lambda i: (rank[i.status], i.parsed.kind, str(i.target or i.video.target).lower()))
+    return Plan(items, skipped, warnings, matching=client is not None, mode=mode)
+
+
+def _carry_folder_files(items: list[PlanItem], skipped: list[tuple[Path, str]]) -> list[tuple[Path, str]]:
+    """When a library folder is renamed, its artwork and metadata (poster.jpg, theme.mp3...)
+    go with it, so nothing is left behind in the old folder."""
+    loose: dict[Path, list[Path]] = {}
+    for path, reason in skipped:
+        if reason == "not a video or sidecar":
+            loose.setdefault(path.parent, []).append(path)
+    if not loose:
+        return skipped
+
+    # Where do the videos of each folder go? Season folders: their own target folder.
+    # Show folders: the show folder their episodes go to.
+    dests: dict[Path, set[Path]] = {}
+    owner: dict[Path, PlanItem] = {}
+    for item in items:
+        src, dst = item.source.parent, item.target.parent
+        dests.setdefault(src, set()).add(dst)
+        owner.setdefault(src, item)
+        if item.parsed.kind == "episode":
+            dests.setdefault(src.parent, set()).add(dst.parent)
+            owner.setdefault(src.parent, item)
+
+    carried: set[Path] = set()
+    for folder, files in loose.items():
+        targets = dests.get(folder)
+        if not targets or len(targets) != 1:
+            continue
+        dest = next(iter(targets))
+        if dest == folder:
+            continue
+        item = owner[folder]
+        if item.status not in (READY, REVIEW):
+            continue
+        for f in files:
+            t = dest / f.name
+            if not t.exists():
+                item.moves.append(Move(f, t, "artwork"))
+                carried.add(f)
+    return [(p, r) for p, r in skipped if p not in carried]
 
 
 def _mark_conflicts(items: list[PlanItem]) -> None:
     owners: dict[Path, list[PlanItem]] = {}
     for item in items:
+        if item.status == DUPLICATE:
+            continue  # waits for your choice, so it isn't competing yet
         for m in item.moves:
             owners.setdefault(m.target, []).append(item)
 
     for item in items:
-        if item.status == DUPLICATE:
+        if item.status in (DUPLICATE, UNCHANGED):
             continue
-        leaving = {m.source.resolve() for m in item.moves if m.kind == "replaced"}
-        if all(m.source.resolve() == m.target.resolve() for m in item.moves if m.target.exists()) and all(
-            m.target.exists() for m in item.moves
-        ):
-            item.status = UNCHANGED
-            item.reasons = []
-            continue
+        leaving = {m.source for m in item.moves if m.kind == "replaced"}
         for m in item.moves:
             reason = None
-            if len(owners[m.target]) > 1:
+            if len(owners.get(m.target, [])) > 1:
                 reason = f"another file also wants {m.target.name}"
-            elif m.target.exists() and m.target.resolve() not in (m.source.resolve(), *leaving):
+            elif m.target.exists() and m.target not in leaving and not _same_file(m.source, m.target):
                 reason = f"{m.target.name} already exists in the library"
             if reason:
                 item.status = CONFLICT
