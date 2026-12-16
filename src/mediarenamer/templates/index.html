@@ -25,6 +25,8 @@
   .btn { border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:6px; padding:6px 12px;
          font:inherit; cursor:pointer; text-decoration:none; }
   .btn[disabled] { opacity:.5; cursor:not-allowed; }
+  .btn.primary { background:var(--fg); color:var(--bg); border-color:var(--fg); font-weight:600; }
+  td.pick { width:28px; }
   table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
   th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
   th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); font-weight:600; }
@@ -56,7 +58,7 @@
 <body>
 <header>
   <h1>Media Renamer</h1>
-  <div class="meta">Inbox <code>{{ settings.inbox }}</code> → Movies <code>{{ settings.movies_dir }}</code>, TV <code>{{ settings.tv_dir }}</code>. Preview only: nothing is moved yet.</div>
+  <div class="meta">Inbox <code>{{ settings.inbox }}</code> → Movies <code>{{ settings.movies_dir }}</code>, TV <code>{{ settings.tv_dir }}</code>. Nothing moves until you press Apply; every run can be undone from <a href="/history">History</a>.</div>
 </header>
 <main>
 {% if error %}
@@ -71,17 +73,21 @@
     <button class="filter" data-f="conflict" aria-pressed="false">Conflict {{ counts['conflict'] }}</button>
     <button class="filter" data-f="unchanged" aria-pressed="false">Unchanged {{ counts['unchanged'] }}</button>
     <span class="spacer"></span>
+    <a class="btn" href="/history">History</a>
     <a class="btn" href="/">Rescan</a>
-    <button class="btn" disabled title="Arrives in phase 3">Apply</button>
+    <form id="apply-form" method="post" action="/apply" onsubmit="return confirm('Move ' + checkedCount() + ' item(s) into the library? You can undo this from History.');">
+      <button class="btn primary" id="apply-btn"{% if not counts['ready'] %} disabled{% endif %}>Apply <span id="apply-n">{{ counts['ready'] }}</span> ready</button>
+    </form>
   </div>
   {% if rows %}
   <table>
-    <thead><tr><th>Status</th><th>Current</th><th></th><th>New name</th>{% if matching %}<th>TMDB match</th>{% endif %}</tr></thead>
+    <thead><tr><th class="pick">{% if counts['ready'] %}<input type="checkbox" id="pick-all" checked title="Select all ready">{% endif %}</th><th>Status</th><th>Current</th><th></th><th>New name</th>{% if matching %}<th>TMDB match</th>{% endif %}</tr></thead>
     {% for row in rows %}
     {% set cls = row.status|replace(' ', '-') %}
     <tbody class="item" data-status="{{ cls }}">
       {% for m in row.moves %}
       <tr class="{{ 'main' if loop.first else 'sub' }}">
+        <td class="pick">{% if loop.first and row.status == 'ready' %}<input type="checkbox" class="pick" name="ids" value="{{ row.id }}" form="apply-form" checked>{% endif %}</td>
         <td>{% if loop.first %}<span class="status s-{{ cls }}">{{ row.status }}</span>
           {% if row.reasons %}<div class="reasons">{{ row.reasons|join('; ') }}</div>{% endif %}
           {% else %}<span class="reasons">{{ m.kind }}</span>{% endif %}</td>
@@ -130,6 +136,19 @@
 </main>
 {% if matching %}<footer>This product uses the TMDB API but is not endorsed or certified by TMDB.</footer>{% endif %}
 <script>
+  function checkedCount() { return document.querySelectorAll('input.pick:checked').length; }
+  function refreshCount() {
+    const n = checkedCount(), btn = document.getElementById('apply-btn');
+    if (!btn) return;
+    document.getElementById('apply-n').textContent = n;
+    btn.disabled = n === 0;
+  }
+  document.querySelectorAll('input.pick').forEach(c => c.addEventListener('change', refreshCount));
+  const all = document.getElementById('pick-all');
+  if (all) all.addEventListener('change', () => {
+    document.querySelectorAll('input.pick').forEach(c => { c.checked = all.checked; });
+    refreshCount();
+  });
   document.querySelectorAll('.filter').forEach(b => b.addEventListener('click', () => {
     document.querySelectorAll('.filter').forEach(x => x.setAttribute('aria-pressed', x === b));
     const f = b.dataset.f;

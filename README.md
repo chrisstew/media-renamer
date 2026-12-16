@@ -1,8 +1,8 @@
 # Media Renamer
 
 Renames and organises movie and TV files into the layout Jellyfin expects. You drop files into an
-inbox folder and preview the new names in a web page. In a later phase they are moved into your
-`Movies` and `TV` folders, with undo.
+inbox folder, review the new names in a web page, and apply them: files move into your `Movies`
+and `TV` folders, and every run can be undone.
 
 ```
 Movies/Dune (2021)/Dune (2021).mkv
@@ -18,10 +18,8 @@ TV/The Expanse/Season 01/The Expanse S01E01 - Dulcinea.mkv
 | 0 | Project, Docker setup, test corpus tool | done |
 | 1 | Scan inbox, parse names, Jellyfin naming, preview page | done |
 | 2 | TMDB matching, review controls, `[tmdbid-…]` tags | done |
-| 3 | Apply and undo with a journal | next |
-| 4 | Go live, Jellyfin rescan after apply | planned |
-
-Nothing moves files yet: the app is read-only until phase 3.
+| 3 | Apply and undo with a journal | done |
+| 4 | Go live, Jellyfin rescan after apply, Docker | next |
 
 ## Run it on your computer
 
@@ -49,11 +47,33 @@ fill in `MR_INBOX`, `MR_MOVIES_DIR` and `MR_TV_DIR`, and just run:
 ```
 media-renamer serve --open       # web UI at http://localhost:8080
 media-renamer plan               # same plan, printed in the terminal
+media-renamer apply              # apply from the terminal (asks first)
 ```
 
 Useful flags for development: `serve --reload` restarts when the code changes, and
 `serve --host 0.0.0.0` lets other machines on your network open the page.
 `python -m mediarenamer ...` works the same as `media-renamer ...`. Run the tests with `pytest`.
+
+## Applying and undoing
+
+Tick the rows you want (all **ready** rows are ticked by default) and press **Apply**. Only ready
+rows can be applied; rows that need review or have a conflict are left in the inbox.
+
+* A file is never overwritten. If something already sits at the new name, that file is skipped
+  and reported.
+* Every move is written to the journal before it happens, so a crash or a dropped network share
+  can still be undone.
+* Moves on the same drive or share are instant renames. Across drives, the file is copied,
+  checked, and only then removed from the inbox.
+* Empty folders left behind in the inbox are removed.
+* **History** lists every run. **Undo** moves that run's files back and removes the folders it
+  created. A file that changed size since it was moved (for example re-encoded) is left alone and
+  reported.
+
+The same from the terminal: `media-renamer apply`, `media-renamer history`, `media-renamer undo 3`.
+
+**First time on real files:** try it on the demo or a copy first, then on a small part of your
+inbox, and check the result in Jellyfin before doing the rest.
 
 ## TMDB matching
 

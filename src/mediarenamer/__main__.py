@@ -1,4 +1,4 @@
-"""Command line: ``media-renamer serve | plan | demo``.
+"""Command line: ``media-renamer serve | plan | apply | history | undo | demo``.
 
 Run ``media-renamer --help`` (or ``python -m mediarenamer --help``) for details.
 """
@@ -55,22 +55,24 @@ def cmd_serve(args: argparse.Namespace) -> None:
     uvicorn.run("mediarenamer.web:app", host=args.host, port=args.port, reload=args.reload)
 
 
-def cmd_plan(args: argparse.Namespace) -> None:
-    from .planner import build_plan
+def _setup(args: argparse.Namespace, need_inbox: bool = True):
     from .store import Store
     from .tmdb import TMDBClient
 
     _apply_overrides(args)
     s = Settings.from_env()
-    if not s.inbox.is_dir():
+    if need_inbox and not s.inbox.is_dir():
         sys.exit(f"Inbox folder not found: {s.inbox}")
-    store = client = None
+    store = Store(s.data_dir / "media-renamer.db")
+    client = None
     if s.tmdb_api_key:
-        store = Store(s.data_dir / "media-renamer.db")
         client = TMDBClient(s.tmdb_api_key, store, language=s.tmdb_language)
-    else:
+    elif need_inbox:
         print("TMDB matching is off (no TMDB_API_KEY).\n")
-    plan = build_plan(s, client, store)
+    return s, store, client
+
+
+def _print_plan(plan, s: Settings) -> None:
     for w in plan.warnings:
         print(f"WARNING: {w}")
     for item in plan.items:
@@ -81,6 +83,60 @@ def cmd_plan(args: argparse.Namespace) -> None:
     for path, reason in plan.skipped:
         print(f"[skipped: {reason}] {path}")
     print("\n" + ", ".join(f"{k}: {v}" for k, v in plan.counts().items()))
+
+
+def cmd_plan(args: argparse.Namespace) -> None:
+    from .planner import build_plan
+
+    s, store, client = _setup(args)
+    _print_plan(build_plan(s, client, store), s)
+
+
+def cmd_apply(args: argparse.Namespace) -> None:
+    from .executor import apply_plan
+    from .planner import build_plan
+
+    s, store, client = _setup(args)
+    plan = build_plan(s, client, store)
+    _print_plan(plan, s)
+    ready = plan.counts()["ready"]
+    if not ready:
+        print("Nothing is ready to apply.")
+        return
+    if not args.yes and input(f"\nMove {ready} ready item(s) into the library? [y/N] ").strip().lower() != "y":
+        print("Cancelled, nothing moved.")
+        return
+    result = apply_plan(plan, store, s.inbox)
+    print(f"Run #{result.run_id}: moved {result.moved} file(s).")
+    for path, err in result.failed:
+        print(f"  FAILED {path}: {err}")
+    print(f"Undo with:  media-renamer undo {result.run_id}")
+
+
+def cmd_history(args: argparse.Namespace) -> None:
+    from datetime import datetime
+
+    _, store, _ = _setup(args, need_inbox=False)
+    runs = store.runs()
+    if not runs:
+        print("Nothing has been applied yet.")
+    for r in runs:
+        when = datetime.fromtimestamp(r["started_at"]).strftime("%Y-%m-%d %H:%M")
+        state = "undone" if r["undone_at"] else f"{r['done']} file(s) in place"
+        print(f"#{r['id']}  {when}  {r['videos']} item(s), {state}, {r['failed']} problem(s)")
+
+
+def cmd_undo(args: argparse.Namespace) -> None:
+    from .executor import undo_run
+
+    s, store, _ = _setup(args, need_inbox=False)
+    try:
+        result = undo_run(args.run, store, [s.movies_dir, s.tv_dir])
+    except ValueError as e:
+        sys.exit(str(e))
+    print(f"Moved {result.moved} file(s) back.")
+    for path, err in result.failed:
+        print(f"  FAILED {path}: {err}")
 
 
 def cmd_demo(args: argparse.Namespace) -> None:
@@ -119,6 +175,19 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("plan", help="print the rename plan in the terminal")
     folders(p)
     p.set_defaults(func=cmd_plan)
+
+    p = sub.add_parser("apply", help="move ready items into the library (asks first)")
+    folders(p)
+    p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    p.set_defaults(func=cmd_apply)
+
+    p = sub.add_parser("history", help="list applied runs")
+    p.set_defaults(func=cmd_history)
+
+    p = sub.add_parser("undo", help="move the files of a run back")
+    p.add_argument("run", type=int, help="run number from 'history'")
+    folders(p)
+    p.set_defaults(func=cmd_undo)
 
     p = sub.add_parser("demo", help="create a folder of empty sample files to try the app on")
     p.add_argument("folder", nargs="?", default="demo")

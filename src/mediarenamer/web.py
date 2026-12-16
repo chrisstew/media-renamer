@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from .config import Settings
+from .executor import apply_plan, item_id, undo_run
 from .planner import build_plan
 from .store import Store
 from .tmdb import TMDBClient
@@ -61,6 +64,34 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
         app.state.store.forget_choice(key)
         return RedirectResponse("/", status_code=303)
 
+    @app.post("/apply")
+    def apply(ids: Annotated[list[str], Form()] = []):  # noqa: B006 (FastAPI form default)
+        s: Settings = app.state.settings
+        if not ids:
+            return RedirectResponse("/", status_code=303)
+        result = apply_plan(plan(), app.state.store, s.inbox, only=set(ids))
+        if result.run_id is None:
+            return RedirectResponse("/", status_code=303)
+        return RedirectResponse(f"/history?run={result.run_id}", status_code=303)
+
+    @app.post("/undo")
+    def undo(run_id: int = Form(...)):
+        s: Settings = app.state.settings
+        undo_run(run_id, app.state.store, [s.movies_dir, s.tv_dir])
+        return RedirectResponse(f"/history?run={run_id}", status_code=303)
+
+    @app.get("/history", response_class=HTMLResponse)
+    def history(request: Request, run: int | None = None):
+        store: Store = app.state.store
+        runs = store.runs()
+        for r in runs:
+            r["when"] = datetime.fromtimestamp(r["started_at"]).strftime("%d %b %Y %H:%M")
+        selected = run or (runs[0]["id"] if runs else None)
+        moves = store.run_moves(selected) if selected else []
+        return TEMPLATES.TemplateResponse(
+            request, "history.html", {"runs": runs, "selected": selected, "moves": moves}
+        )
+
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
         s: Settings = app.state.settings
@@ -75,6 +106,7 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
             m = item.match
             rows.append(
                 {
+                    "id": item_id(item),
                     "status": item.status,
                     "kind": item.parsed.kind,
                     "reasons": item.reasons,

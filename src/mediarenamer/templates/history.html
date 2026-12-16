@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>History · Media Renamer</title>
+<style>
+  :root { --bg:#fafaf9; --fg:#1c1917; --muted:#78716c; --line:#e7e5e4; --card:#fff;
+          --ok:#15803d; --bad:#b91c1c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#1c1917; --fg:#f5f5f4; --muted:#a8a29e; --line:#44403c; --card:#292524; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:20px 28px 12px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:12px; }
+  h1 { margin:0; font-size:20px; flex:1; }
+  h2 { font-size:15px; margin:22px 0 8px; }
+  main { padding:16px 28px 40px; }
+  a { color:inherit; }
+  .btn { border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:6px; padding:6px 12px;
+         font:inherit; cursor:pointer; text-decoration:none; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); font-weight:600; }
+  tr.sel { outline:2px solid var(--fg); outline-offset:-2px; }
+  td.path { font-family:ui-monospace, monospace; font-size:12px; word-break:break-all; }
+  .muted { color:var(--muted); font-size:12px; }
+  .st-done, .st-undone { color:var(--ok); } .st-failed, .st-undo_failed { color:var(--bad); }
+  .empty { color:var(--muted); }
+</style>
+</head>
+<body>
+<header><h1>History</h1><a class="btn" href="/">Back to inbox</a></header>
+<main>
+{% if not runs %}
+  <p class="empty">Nothing has been applied yet.</p>
+{% else %}
+  <table>
+    <thead><tr><th>Run</th><th>When</th><th>Items</th><th>Files moved</th><th>Problems</th><th></th></tr></thead>
+    {% for r in runs %}
+    <tr class="{{ 'sel' if r.id == selected else '' }}">
+      <td><a href="/history?run={{ r.id }}">#{{ r.id }}</a></td>
+      <td>{{ r.when }}</td>
+      <td>{{ r.videos }}</td>
+      <td>{{ r.done }}{% if r.undone %} <span class="muted">({{ r.undone }} undone)</span>{% endif %}</td>
+      <td>{% if r.failed %}<span class="st-failed">{{ r.failed }}</span>{% else %}<span class="muted">none</span>{% endif %}</td>
+      <td>{% if r.undone_at %}<span class="muted">undone</span>{% elif r.done %}
+        <form method="post" action="/undo" onsubmit="return confirm('Move the files of run #{{ r.id }} back to where they were?');">
+          <input type="hidden" name="run_id" value="{{ r.id }}"><button class="btn">Undo</button></form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+
+  {% if selected %}
+  <h2>Run #{{ selected }}</h2>
+  <table>
+    <thead><tr><th>State</th><th>From</th><th>To</th></tr></thead>
+    {% for m in moves %}
+    <tr>
+      <td><span class="st-{{ m.state }}">{{ m.state|replace('_', ' ') }}</span>{% if m.error %}<div class="muted">{{ m.error }}</div>{% endif %}</td>
+      <td class="path">{{ m.source }}</td>
+      <td class="path">{{ m.target }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+{% endif %}
+</main>
+</body>
+</html>
