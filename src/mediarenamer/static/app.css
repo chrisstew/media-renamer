@@ -71,11 +71,25 @@ code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); 
 .dot.on { background: var(--ready); }
 
 .page { max-width: 1180px; margin: 0 auto; padding: 28px 24px 120px; }
-.page-head { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 20px; }
+.page-head { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
 .page-head h1 { margin: 0; font-size: 24px; letter-spacing: -.01em; }
 .page-head .sub { color: var(--muted); margin-top: 2px; }
 .page-head .sub code { font-size: 12px; }
 .page-head .spacer { flex: 1; }
+
+/* --- folder chips ----------------------------------------------------------- */
+.folders { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: -6px 0 20px; }
+.fchip {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 340px; height: 32px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text);
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.fchip:hover { border-color: var(--faint); }
+.fchip svg { color: var(--muted); flex: none; }
+.fchip .fl { color: var(--muted); }
+.fchip .fn { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.farrow { color: var(--faint); }
+.fcopied { font-size: 12.5px; color: var(--ready); }
 
 /* --- buttons and inputs -------------------------------------------------- */
 .btn {
