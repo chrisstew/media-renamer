@@ -299,3 +299,12 @@ footer.credit { max-width: 1180px; margin: 0 auto; padding: 0 24px 30px; color: 
   .copies { grid-template-columns: 1fr; }
   .season { grid-template-columns: 1fr; gap: 4px; }
 }
+
+/* Destination folder picker (when you have more than one Movies or TV folder) */
+.dest { margin-top: 6px; }
+.dest label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.dest select {
+  font: inherit; font-size: 13px; color: var(--text); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 8px; padding: 4px 28px 4px 10px; cursor: pointer;
+}
+.dest select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }

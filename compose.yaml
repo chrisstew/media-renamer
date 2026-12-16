@@ -10,6 +10,8 @@ services:
       - "8080:8080"
     environment:
       MR_INBOX: /media/inbox
+      # Several folders: separate them with ";" (the first is the default for new items), e.g.
+      #   MR_MOVIES_DIR: /media/Movies;/media/media2/Movies
       MR_MOVIES_DIR: /media/Movies
       MR_TV_DIR: /media/TV
       MR_DATA_DIR: /data
@@ -22,6 +24,9 @@ services:
       - ${INBOX_DIR:-/mnt/media/inbox}:/media/inbox
       - ${MOVIES_DIR:-/mnt/media/Movies}:/media/Movies
       - ${TV_DIR:-/mnt/media/TV}:/media/TV
+      # A second share: mount its folders too and add them to MR_MOVIES_DIR / MR_TV_DIR above.
+      # - /mnt/media2/Movies:/media/media2/Movies
+      # - /mnt/media2/TV:/media/media2/TV
       # App database (cache, choices, undo journal) on local disk.
       - ./data:/data
     restart: unless-stopped

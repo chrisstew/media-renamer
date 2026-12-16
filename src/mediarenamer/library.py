@@ -56,24 +56,34 @@ def _same_title_dirs(parent: Path, wanted: str) -> list[Path]:
     return out
 
 
-def existing_copies(target: Path, is_episode: bool, exclude: set[Path]) -> list[Path]:
+def show_roots(show_folder: str, roots: list[Path]) -> list[Path]:
+    """The TV folders that already have a folder for this show."""
+    return [r for r in roots if _same_title_dirs(r, show_folder)]
+
+
+def existing_copies(target: Path, is_episode: bool, exclude: set[Path],
+                    roots: list[Path] | None = None) -> list[Path]:
     """Videos already in the library that this file would duplicate.
 
     Movies: any video directly in a folder for the same movie, even one named without
     the year or TMDB tag. Episodes: a video covering the same episode number in the same
-    season of a folder for the same show.
+    season of a folder for the same show. ``roots`` are all the Movies (or TV) folders to
+    look in; by default only the one the target is in.
     """
     if is_episode:
         show_dir = target.parent.parent
         season_no = episode_span(target.name)
         folders = []
-        for show in _same_title_dirs(show_dir.parent, show_dir.name):
+        libs = list(dict.fromkeys([show_dir.parent, *(roots or [])]))
+        shows = [s for lib in libs for s in _same_title_dirs(lib, show_dir.name)]
+        for show in shows:
             for season in show.iterdir() if show.is_dir() else []:
                 m = re.fullmatch(r"(?:season|series|s)\s*0*(\d+)", season.name, re.IGNORECASE)
                 if season.is_dir() and m and season_no and int(m.group(1)) == season_no[0]:
                     folders.append(season)
     else:
-        folders = _same_title_dirs(target.parent.parent, target.parent.name)
+        libs = list(dict.fromkeys([target.parent.parent, *(roots or [])]))
+        folders = [f for lib in libs for f in _same_title_dirs(lib, target.parent.name)]
 
     want = episode_span(target.name) if is_episode else None
     found = []
@@ -115,17 +125,22 @@ class OwnedShow:
     seasons: dict[int, set[int]] = field(default_factory=dict)
 
 
-def owned_episodes(tv_dir: Path) -> tuple[dict[int, OwnedShow], list[str]]:
-    """Episodes in the TV folder, by TMDB ID. Shows without a ``[tmdbid-N]`` tag are listed
-    separately, since they can't be checked against TMDB."""
+def owned_episodes(tv_dirs: Path | list[Path]) -> tuple[dict[int, OwnedShow], list[str]]:
+    """Episodes in the TV folder(s), by TMDB ID. A show split across two folders counts as one.
+    Shows without a ``[tmdbid-N]`` tag are listed separately, since they can't be checked
+    against TMDB."""
     shows: dict[int, OwnedShow] = {}
     untagged: list[str] = []
-    if not tv_dir.is_dir():
-        return shows, untagged
-    for show_dir in sorted(p for p in tv_dir.iterdir() if p.is_dir() and not p.name.startswith(".")):
+    dirs = [tv_dirs] if isinstance(tv_dirs, Path) else list(tv_dirs)
+    show_dirs = [
+        p for d in dirs if d.is_dir()
+        for p in sorted(d.iterdir()) if p.is_dir() and not p.name.startswith(".")
+    ]
+    for show_dir in show_dirs:
         tag = TMDB_TAG.search(show_dir.name)
         if not tag:
-            untagged.append(show_dir.name)
+            if show_dir.name not in untagged:
+                untagged.append(show_dir.name)
             continue
         show = shows.setdefault(int(tag.group(1)), OwnedShow(int(tag.group(1)), show_dir))
         for f in show_dir.rglob("*"):

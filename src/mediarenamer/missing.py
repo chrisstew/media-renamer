@@ -32,9 +32,9 @@ class ShowReport:
         return sum(len(s.missing) for s in self.seasons)
 
 
-def missing_report(tv_dir, client: TMDBClient, today: date | None = None) -> tuple[list[ShowReport], list[str]]:
+def missing_report(tv_dirs, client: TMDBClient, today: date | None = None) -> tuple[list[ShowReport], list[str]]:
     today = today or date.today()
-    shows, untagged = owned_episodes(tv_dir)
+    shows, untagged = owned_episodes(tv_dirs)
     reports: list[ShowReport] = []
     for tmdb_id, owned in shows.items():
         try:

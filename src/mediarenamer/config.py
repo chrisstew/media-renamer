@@ -7,7 +7,7 @@ In Docker, the same variables come from the compose file.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 
@@ -38,6 +38,30 @@ class Settings:
     tmdb_language: str = "en-US"
     jellyfin_url: str | None = None
     jellyfin_api_key: str | None = None
+    # More library folders, e.g. on a second share. movies_dir and tv_dir are the defaults.
+    extra_movies_dirs: tuple[Path, ...] = ()
+    extra_tv_dirs: tuple[Path, ...] = ()
+
+    @property
+    def movies_dirs(self) -> list[Path]:
+        return [self.movies_dir, *self.extra_movies_dirs]
+
+    @property
+    def tv_dirs(self) -> list[Path]:
+        return [self.tv_dir, *self.extra_tv_dirs]
+
+    @property
+    def library_roots(self) -> list[Path]:
+        return [*self.movies_dirs, *self.tv_dirs]
+
+    def resolved(self) -> "Settings":
+        """The same settings with every folder made absolute."""
+        return replace(
+            self, inbox=self.inbox.resolve(), movies_dir=self.movies_dir.resolve(),
+            tv_dir=self.tv_dir.resolve(),
+            extra_movies_dirs=tuple(p.resolve() for p in self.extra_movies_dirs),
+            extra_tv_dirs=tuple(p.resolve() for p in self.extra_tv_dirs),
+        )
 
     @property
     def trash_dir(self) -> Path:
@@ -53,7 +77,7 @@ class Settings:
         mounts. Each one holds an empty ``.ignore`` file so Jellyfin skips it.
         """
         out: list[Path] = []
-        for root in (self.inbox, self.movies_dir, self.tv_dir):
+        for root in (self.inbox, *self.library_roots):
             t = root / TRASH_NAME
             if t not in out:
                 out.append(t)
@@ -61,7 +85,7 @@ class Settings:
 
     def trash_for(self, path: Path) -> Path:
         """The trash folder on the same mount as ``path``."""
-        for root in (self.movies_dir, self.tv_dir, self.inbox):
+        for root in (*self.library_roots, self.inbox):
             for r in (root, root.resolve()):
                 if path.is_relative_to(r):
                     return root / TRASH_NAME
@@ -84,10 +108,20 @@ class Settings:
             value = os.environ.get(var)
             return Path(value).expanduser() if value else default
 
+        def paths(var: str, default: Path) -> list[Path]:
+            """Several folders separated by ";", the first one is the default."""
+            value = os.environ.get(var) or ""
+            found = [Path(v.strip()).expanduser() for v in value.split(";") if v.strip()]
+            return found or [default]
+
+        movies = paths("MR_MOVIES_DIR", root / "Movies")
+        tv = paths("MR_TV_DIR", root / "TV")
         return cls(
             inbox=path("MR_INBOX", root / "inbox"),
-            movies_dir=path("MR_MOVIES_DIR", root / "Movies"),
-            tv_dir=path("MR_TV_DIR", root / "TV"),
+            movies_dir=movies[0],
+            tv_dir=tv[0],
+            extra_movies_dirs=tuple(movies[1:]),
+            extra_tv_dirs=tuple(tv[1:]),
             min_video_size_mb=int(os.environ.get("MR_MIN_VIDEO_SIZE_MB") or "0"),
             tmdb_api_key=os.environ.get("TMDB_API_KEY") or None,
             data_dir=path("MR_DATA_DIR", Path("data")),

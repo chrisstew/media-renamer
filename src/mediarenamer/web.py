@@ -35,6 +35,7 @@ def _human_size(n: int | None) -> str:
 
 
 TEMPLATES.env.filters["size"] = _human_size
+TEMPLATES.env.globals["root_label"] = lambda root, roots: root_label(root, roots)
 
 
 def _rel(path: Path, *roots: Path) -> str:
@@ -43,6 +44,25 @@ def _rel(path: Path, *roots: Path) -> str:
             return str(path.relative_to(root))
         except ValueError:
             continue
+    return str(path)
+
+
+def root_label(root: Path, roots: list[Path]) -> str:
+    """A short name for a library folder: "Movies", or "media2/Movies" when two are called Movies."""
+    same = [r for r in roots if r.name == root.name]
+    return f"{root.parent.name}/{root.name}" if len(same) > 1 else root.name
+
+
+def lib_rel(path: Path, roots: list[Path]) -> str:
+    """``path`` shown from its library folder, e.g. "media2/Movies/Dune (2021)"."""
+    for root in roots:
+        for r in (root, root.resolve()):
+            try:
+                rest = path.relative_to(r)
+            except ValueError:
+                continue
+            label = root_label(root, roots)
+            return label if str(rest) == "." else f"{label}/{rest.as_posix()}"
     return str(path)
 
 
@@ -103,7 +123,7 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
         home = RedirectResponse("/library" if mode == "library" else "/", status_code=303)
         if not ids:
             return home
-        roots = [s.movies_dir, s.tv_dir] if mode == "library" else [s.inbox]
+        roots = s.library_roots if mode == "library" else [s.inbox]
         result = apply_plan(plan(mode), app.state.store, roots, only=set(ids))
         if result.run_id is None:
             return home
@@ -117,6 +137,13 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
     @app.post("/decide")
     def decide(request: Request, item: str = Form(...), choice: str = Form(...)):
         app.state.store.set_decision(item, choice if choice in ("replace", "keep") else None)
+        return back(request)
+
+    @app.post("/destination")
+    def destination(request: Request, item: str = Form(...), root: str = Form("")):
+        s: Settings = app.state.settings
+        allowed = {str(r.resolve()) for r in s.library_roots}
+        app.state.store.set_destination(item, root if root in allowed else None)
         return back(request)
 
     @app.post("/cleanup")
@@ -146,13 +173,13 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
         ctx = {"settings": s, "matching": app.state.client is not None, "page": "episodes",
                "reports": [], "untagged": []}
         if app.state.client is not None:
-            ctx["reports"], ctx["untagged"] = missing_report(s.tv_dir, app.state.client)
+            ctx["reports"], ctx["untagged"] = missing_report(s.tv_dirs, app.state.client)
         return TEMPLATES.TemplateResponse(request, "episodes.html", ctx)
 
     @app.post("/undo")
     def undo(run_id: int = Form(...)):
         s: Settings = app.state.settings
-        undo_run(run_id, app.state.store, [s.movies_dir, s.tv_dir, *s.trash_dirs])
+        undo_run(run_id, app.state.store, [*s.library_roots, *s.trash_dirs])
         return RedirectResponse(f"/history?run={run_id}", status_code=303)
 
     @app.get("/history", response_class=HTMLResponse)
@@ -172,7 +199,7 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
                 inner = _rel(target, trash)
                 mv["target_short"] = "Trash/" + inner.split("/", 2)[-1].split("\\", 2)[-1]
             else:
-                mv["target_short"] = _rel(target, s.movies_dir.parent, s.tv_dir.parent)
+                mv["target_short"] = lib_rel(target, s.library_roots)
         sel = next((r for r in runs if r["id"] == selected), None)
         tcount, tbytes = trash_size(s.trash_dirs)
         notice = app.state.notice if jf else None
@@ -199,22 +226,21 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
         if mode == "inbox" and not s.inbox.is_dir():
             ctx["error"] = f"Inbox folder not found: {s.inbox}"
             return TEMPLATES.TemplateResponse(request, "index.html", ctx)
-        if mode == "library" and not (s.movies_dir.is_dir() or s.tv_dir.is_dir()):
-            ctx["error"] = f"Neither {s.movies_dir} nor {s.tv_dir} exists yet."
+        if mode == "library" and not any(r.is_dir() for r in s.library_roots):
+            ctx["error"] = "None of your Movies or TV folders exists yet: " + ", ".join(map(str, s.library_roots))
             return TEMPLATES.TemplateResponse(request, "index.html", ctx)
         p = plan(mode)
         inbox = s.inbox.resolve()
-        libs = [s.movies_dir.resolve().parent, s.tv_dir.resolve().parent, s.movies_dir.parent, s.tv_dir.parent]
-        src_roots = [inbox, s.inbox] if mode == "inbox" else libs
+        libs = s.library_roots
 
         def src(path: Path) -> str:
-            return _rel(path, *src_roots)
+            return _rel(path, inbox, s.inbox) if mode == "inbox" else lib_rel(path, libs)
 
         def dst(path: Path) -> str:
             trash = s.in_trash(path)
             if trash is not None:
                 return "Trash/" + _rel(path, trash).split("/", 2)[-1]
-            return _rel(path, *libs)
+            return lib_rel(path, libs)
 
         rows = []
         for item in p.items:
@@ -250,6 +276,10 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
                         "res": item.new_quality.resolution, "size": item.new_quality.size
                     },
                     "old_name": src(item.source),
+                    "dest": None if len(item.dest_options) < 2 else {
+                        "current": str(item.dest_root),
+                        "options": [{"value": str(r), "label": root_label(r, libs)} for r in item.dest_options],
+                    },
                     "extras": _summary(
                         [mv for mv in item.moves if mv.kind in ("subtitle", "nfo", "extra", "artwork")]
                     ),

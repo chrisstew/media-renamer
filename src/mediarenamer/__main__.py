@@ -39,7 +39,9 @@ def _apply_overrides(args: argparse.Namespace) -> None:
     for flag, var in (("inbox", "MR_INBOX"), ("movies", "MR_MOVIES_DIR"), ("tv", "MR_TV_DIR")):
         value = getattr(args, flag, None)
         if value:
-            os.environ[var] = str(Path(value).expanduser().resolve())
+            os.environ[var] = ";".join(
+                str(Path(v.strip()).expanduser().resolve()) for v in value.split(";") if v.strip()
+            )
 
 
 def cmd_serve(args: argparse.Namespace) -> None:
@@ -48,7 +50,9 @@ def cmd_serve(args: argparse.Namespace) -> None:
     _apply_overrides(args)
     s = Settings.from_env()
     url = f"http://{'localhost' if args.host in ('127.0.0.1', '0.0.0.0') else args.host}:{args.port}"
-    print(f"Inbox:  {s.inbox.resolve()}\nMovies: {s.movies_dir.resolve()}\nTV:     {s.tv_dir.resolve()}")
+    print(f"Inbox:  {s.inbox.resolve()}")
+    print("Movies: " + ", ".join(str(p.resolve()) for p in s.movies_dirs))
+    print("TV:     " + ", ".join(str(p.resolve()) for p in s.tv_dirs))
     print(f"Open {url}  (Ctrl+C to stop)")
     if args.open:
         webbrowser.open(url)
@@ -107,7 +111,7 @@ def cmd_apply(args: argparse.Namespace) -> None:
     if not args.yes and input(f"\nMove {ready} ready item(s) into the library? [y/N] ").strip().lower() != "y":
         print("Cancelled, nothing moved.")
         return
-    roots = [s.movies_dir, s.tv_dir] if mode == "library" else [s.inbox]
+    roots = s.library_roots if mode == "library" else [s.inbox]
     result = apply_plan(plan, store, roots)
     print(f"Run #{result.run_id}: moved {result.moved} file(s).")
     for path, err in result.failed:
@@ -157,7 +161,7 @@ def cmd_undo(args: argparse.Namespace) -> None:
 
     s, store, _ = _setup(args, need_inbox=False)
     try:
-        result = undo_run(args.run, store, [s.movies_dir, s.tv_dir, *s.trash_dirs])
+        result = undo_run(args.run, store, [*s.library_roots, *s.trash_dirs])
     except ValueError as e:
         sys.exit(str(e))
     print(f"Moved {result.moved} file(s) back.")
@@ -187,8 +191,8 @@ def main(argv: list[str] | None = None) -> None:
 
     def folders(p: argparse.ArgumentParser) -> None:
         p.add_argument("--inbox", help="folder to scan (default: MR_INBOX or ./media/inbox)")
-        p.add_argument("--movies", help="movie library folder (default: MR_MOVIES_DIR)")
-        p.add_argument("--tv", help="TV library folder (default: MR_TV_DIR)")
+        p.add_argument("--movies", help="movie library folder(s), several separated by ; (default: MR_MOVIES_DIR)")
+        p.add_argument("--tv", help="TV library folder(s), several separated by ; (default: MR_TV_DIR)")
 
     p = sub.add_parser("serve", help="start the web UI")
     folders(p)

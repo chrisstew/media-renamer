@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import naming
-from .library import Quality, existing_copies, quality
+from .library import Quality, existing_copies, quality, show_roots
 from .config import Settings
 from .matcher import Match, match
 from .parser import ParsedMedia, parse
@@ -54,7 +54,8 @@ class PlanItem:
     decision: str | None = None  # "replace" | "keep", once you chose
     source: Path | None = None
     target: Path | None = None
-
+    dest_root: Path | None = None  # the Movies or TV folder it goes to
+    dest_options: list[Path] = field(default_factory=list)  # folders you can pick from
     @property
     def id(self) -> str:
         return item_id_for(self.source or self.moves[0].source)
@@ -153,19 +154,44 @@ def _episode_title(titles: list[str]) -> str | None:
     return unique[0] if len(unique) == 1 else " + ".join(unique)
 
 
-def _target(parsed: ParsedMedia, m: Match | None, ext: str, s: Settings) -> Path:
+def _target(parsed: ParsedMedia, m: Match | None, ext: str, s: Settings, root: Path | None = None) -> Path:
+    """Where the video goes, in ``root`` (default: the first Movies or TV folder)."""
+    movies = root if root is not None and parsed.kind != "episode" else s.movies_dir
+    tv = root if root is not None and parsed.kind == "episode" else s.tv_dir
     if m is None or m.chosen is None:
-        return naming.video_target(parsed, ext, s.movies_dir, s.tv_dir)
+        return naming.video_target(parsed, ext, movies, tv)
     c = m.chosen
     if parsed.kind == "episode":
         named = replace(parsed, title=c.title)
         return naming.video_target(
-            named, ext, s.movies_dir, s.tv_dir,
+            named, ext, movies, tv,
             tmdb_id=c.tmdb_id, show_year=c.year,
             episode_title=_episode_title(m.episode_titles) or parsed.episode_title,
         )
     named = replace(parsed, title=c.title, year=c.year or parsed.year)
-    return naming.video_target(named, ext, s.movies_dir, s.tv_dir, tmdb_id=c.tmdb_id)
+    return naming.video_target(named, ext, movies, tv, tmdb_id=c.tmdb_id)
+
+
+def _pick_root(parsed: ParsedMedia, m: Match | None, ext: str, s: Settings, store: Store | None,
+               source: Path) -> tuple[Path, list[Path]]:
+    """Which Movies or TV folder an inbox item goes to, and the ones you could pick instead.
+
+    Your pick wins. Otherwise an episode goes where its show already is, and anything new
+    goes to the first folder.
+    """
+    options = s.tv_dirs if parsed.kind == "episode" else s.movies_dirs
+    if len(options) == 1:
+        return options[0], options
+    picked = store.get_destination(item_id_for(source)) if store is not None else None
+    for r in options:
+        if picked and str(r) == picked:
+            return r, options
+    if parsed.kind == "episode":
+        show_folder = _target(parsed, m, ext, s).parent.parent.name
+        have = show_roots(show_folder, options)
+        if have:
+            return have[0], options
+    return options[0], options
 
 
 def _same_file(a: Path, b: Path) -> bool:
@@ -178,7 +204,7 @@ def _same_file(a: Path, b: Path) -> bool:
 def _scan_sources(settings: Settings, mode: str):
     """(group, parsed, forced kind) for every video, plus skipped files and the scan roots."""
     if mode == "library":
-        roots = [(settings.movies_dir, "movie"), (settings.tv_dir, "episode")]
+        roots = [(r, "movie") for r in settings.movies_dirs] + [(r, "episode") for r in settings.tv_dirs]
     else:
         roots = [(settings.inbox, None)]
     found, skipped = [], []
@@ -188,7 +214,7 @@ def _scan_sources(settings: Settings, mode: str):
         result = scan(root, settings.min_video_size_mb)
         skipped += result.skipped
         for g in result.groups:
-            found.append((g, _parse_for(g.relative_hint, kind)))
+            found.append((g, _parse_for(g.relative_hint, kind), root))
     return found, skipped, [r for r, _ in roots]
 
 
@@ -213,9 +239,9 @@ def build_plan(
     """``mode="inbox"`` plans moves from the inbox into the library.
     ``mode="library"`` plans renames inside the Movies and TV folders themselves."""
     # Absolute paths throughout, so "already named right" can be spotted by comparing names.
-    settings = replace(settings, inbox=settings.inbox.resolve(), movies_dir=settings.movies_dir.resolve(),
-                       tv_dir=settings.tv_dir.resolve())
-    parsed_all, skipped, roots = _scan_sources(settings, mode)
+    settings = settings.resolved()
+    found, skipped, roots = _scan_sources(settings, mode)
+    parsed_all = [(g, p) for g, p, _ in found]
     warnings: list[str] = []
 
     matches: list[Match | None] = [None] * len(parsed_all)
@@ -235,13 +261,20 @@ def build_plan(
                     matches[i] = res
 
     stamp = trash_stamp()
-    libs = (settings.movies_dir, settings.tv_dir)
-    targets = [_target(p, m, g.video.suffix, settings) for (g, p), m in zip(parsed_all, matches)]
+    libs = tuple(settings.library_roots)
+    # Library files stay in the folder (share) they are in; inbox items go to the folder
+    # you picked, or a sensible default.
+    places = [
+        (root, [root]) if mode == "library" else _pick_root(p, m, g.video.suffix, settings, store, g.video)
+        for (g, p, root), m in zip(found, matches)
+    ]
+    targets = [_target(p, m, g.video.suffix, settings, root)
+               for (g, p), m, (root, _) in zip(parsed_all, matches, places)]
     # Where each scanned video is headed. A library file that is moving somewhere else
     # (say part 2 of a split movie) is not a duplicate of this one.
     heading = {g.video.resolve(): t for (g, _), t in zip(parsed_all, targets)}
     items: list[PlanItem] = []
-    for (group, parsed), m, target in zip(parsed_all, matches, targets):
+    for (group, parsed), m, target, (root, options) in zip(parsed_all, matches, targets, places):
         moves = [Move(group.video, target, "video")] + _sidecar_moves(group, target)
         _dedupe_sidecar_targets(moves)
         # Files already at their right name don't move (this is most of a tidy library).
@@ -253,14 +286,15 @@ def build_plan(
                 problems = [p for p in problems if p != "no year found"]
             problems += [p for p in m.problems if p not in problems]
         item = PlanItem(parsed, moves, REVIEW if problems else READY, problems, m,
-                        source=group.video, target=target)
+                        source=group.video, target=target, dest_root=root, dest_options=options)
         if not moves:
             item.status, item.reasons = UNCHANGED, []
             items.append(item)
             continue
 
         dupes = [
-            d for d in existing_copies(target, parsed.kind == "episode", exclude={group.video.resolve()})
+            d for d in existing_copies(target, parsed.kind == "episode", exclude={group.video.resolve()},
+                               roots=settings.tv_dirs if parsed.kind == "episode" else settings.movies_dirs)
             if d.resolve() not in heading or heading[d.resolve()] == target or str(d) == str(heading[d.resolve()])
         ]
         if dupes:

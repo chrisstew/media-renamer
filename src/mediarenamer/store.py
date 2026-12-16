@@ -25,6 +25,11 @@ CREATE TABLE IF NOT EXISTS decisions (
     choice     TEXT NOT NULL,
     decided_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS destinations (
+    item_id    TEXT PRIMARY KEY,   -- the library folder you picked for an inbox item
+    root       TEXT NOT NULL,
+    chosen_at  REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS runs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at  REAL NOT NULL,
@@ -115,6 +120,21 @@ class Store:
             self._exec(
                 "INSERT OR REPLACE INTO decisions (item_id, choice, decided_at) VALUES (?, ?, ?)",
                 (item_id, choice, time.time()),
+            )
+
+    # --- destination folders ---------------------------------------------------
+    def get_destination(self, item_id: str) -> str | None:
+        with self._lock:
+            row = self._db.execute("SELECT root FROM destinations WHERE item_id = ?", (item_id,)).fetchone()
+        return row[0] if row else None
+
+    def set_destination(self, item_id: str, root: str | None) -> None:
+        if root is None:
+            self._exec("DELETE FROM destinations WHERE item_id = ?", (item_id,))
+        else:
+            self._exec(
+                "INSERT OR REPLACE INTO destinations (item_id, root, chosen_at) VALUES (?, ?, ?)",
+                (item_id, root, time.time()),
             )
 
     # --- journal -----------------------------------------------------------

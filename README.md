@@ -91,6 +91,18 @@ review, duplicate choice and undo as the inbox.
 
 From the terminal: `media-renamer plan --library` and `media-renamer apply --library`.
 
+## More than one Movies or TV folder
+
+If your library is spread over several shares, list every folder in `MR_MOVIES_DIR` or
+`MR_TV_DIR`, separated by `;`, for example
+`MR_MOVIES_DIR=\\server\media1\Movies;\\server\media2\Movies`. Then:
+
+- **Inbox:** each item has a **Save to** menu to pick its folder. An episode of a show you
+  already have goes where that show is; anything new goes to the first folder in the list.
+- **Library:** every folder is scanned, and files stay on the share they are on.
+- **Duplicates** are found across all folders, so a copy on media1 and one on media2 are flagged.
+- **Missing episodes** treats a show split over two shares as one show.
+
 ## Duplicates
 
 If a movie or episode is already in your library (even in a folder named without the year or
@@ -182,8 +194,8 @@ there to keep your TMDB choices and History.
 | --- | --- | --- |
 | `MR_MEDIA_ROOT` | `/media` | Base for the three folders below |
 | `MR_INBOX` | `$MR_MEDIA_ROOT/inbox` | Folder to scan |
-| `MR_MOVIES_DIR` | `$MR_MEDIA_ROOT/Movies` | Movie library |
-| `MR_TV_DIR` | `$MR_MEDIA_ROOT/TV` | TV library |
+| `MR_MOVIES_DIR` | `$MR_MEDIA_ROOT/Movies` | Movie library; several separated by `;` |
+| `MR_TV_DIR` | `$MR_MEDIA_ROOT/TV` | TV library; several separated by `;` |
 | `MR_MIN_VIDEO_SIZE_MB` | `0` | Skip videos smaller than this |
 | `TMDB_API_KEY` | none | Turns on TMDB matching |
 | `MR_TMDB_LANGUAGE` | `en-US` | Language for titles and episode names |
