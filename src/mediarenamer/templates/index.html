@@ -1,159 +1,187 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Media Renamer</title>
-<style>
-  :root { --bg:#fafaf9; --fg:#1c1917; --muted:#78716c; --line:#e7e5e4; --card:#fff;
-          --ready:#15803d; --review:#b45309; --conflict:#b91c1c; --unchanged:#78716c; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#1c1917; --fg:#f5f5f4; --muted:#a8a29e; --line:#44403c; --card:#292524; }
-  }
-  * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
-  header { padding:20px 28px 12px; border-bottom:1px solid var(--line); }
-  h1 { margin:0 0 4px; font-size:20px; }
-  .meta { color:var(--muted); font-size:13px; }
-  .meta code { font-size:12px; }
-  main { padding:16px 28px 40px; }
-  .bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
-  .filter { border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:999px;
-            padding:5px 12px; cursor:pointer; font:inherit; }
-  .filter[aria-pressed="true"] { border-color:var(--fg); font-weight:600; }
-  .spacer { flex:1; }
-  .btn { border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:6px; padding:6px 12px;
-         font:inherit; cursor:pointer; text-decoration:none; }
-  .btn[disabled] { opacity:.5; cursor:not-allowed; }
-  .btn.primary { background:var(--fg); color:var(--bg); border-color:var(--fg); font-weight:600; }
-  td.pick { width:28px; }
-  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
-  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); font-weight:600; }
-  td.path { font-family:ui-monospace, monospace; font-size:12.5px; word-break:break-all; }
-  .sub td { padding-top:2px; padding-bottom:2px; color:var(--muted); border-bottom:none; }
-  .sub td.path { font-size:12px; }
-  .status { font-weight:600; font-size:12px; white-space:nowrap; }
-  .s-ready { color:var(--ready); } .s-needs-review { color:var(--review); }
-  .s-conflict { color:var(--conflict); } .s-unchanged { color:var(--unchanged); }
-  .reasons { color:var(--muted); font-size:12px; }
-  .arrow { color:var(--muted); }
-  details { margin-top:22px; }
-  .error { padding:16px; border:1px solid var(--conflict); border-radius:8px; color:var(--conflict); }
-  .empty { color:var(--muted); padding:20px 0; }
-  .warn { padding:10px 14px; border:1px solid var(--review); border-radius:8px; color:var(--review); margin-bottom:12px; }
-  .note { padding:10px 14px; border:1px dashed var(--line); border-radius:8px; color:var(--muted); margin-bottom:12px; }
-  .match { font-size:12.5px; }
-  .match a { color:inherit; }
-  .how { font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:0 6px; margin-left:4px; }
-  .fix summary { cursor:pointer; color:var(--muted); font-size:12px; margin-top:4px; }
-  .fix form { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; align-items:center; }
-  .fix select, .fix input { font:inherit; font-size:12.5px; padding:3px 6px; border:1px solid var(--line); border-radius:6px;
-                            background:var(--card); color:var(--fg); max-width:320px; }
-  .fix button { font:inherit; font-size:12.5px; padding:3px 10px; border:1px solid var(--line); border-radius:6px;
-                background:var(--card); color:var(--fg); cursor:pointer; }
-  footer { color:var(--muted); font-size:12px; padding:0 28px 24px; }
-</style>
-</head>
-<body>
-<header>
-  <h1>Media Renamer</h1>
-  <div class="meta">Inbox <code>{{ settings.inbox }}</code> → Movies <code>{{ settings.movies_dir }}</code>, TV <code>{{ settings.tv_dir }}</code>. Nothing moves until you press Apply; every run can be undone from <a href="/history">History</a>.</div>
-</header>
-<main>
-{% if error %}
-  <div class="error">{{ error }}</div>
-{% else %}
-  {% for w in warnings %}<div class="warn">{{ w }} Showing names from the file names only.</div>{% endfor %}
-  {% if not matching %}<div class="note">TMDB matching is off. Add <code>TMDB_API_KEY</code> to your <code>.env</code> to look up titles, years, episode names and TMDB IDs.</div>{% endif %}
-  <div class="bar">
-    <button class="filter" data-f="all" aria-pressed="true">All {{ rows|length }}</button>
-    <button class="filter" data-f="ready" aria-pressed="false">Ready {{ counts['ready'] }}</button>
-    <button class="filter" data-f="needs-review" aria-pressed="false">Needs review {{ counts['needs review'] }}</button>
-    <button class="filter" data-f="conflict" aria-pressed="false">Conflict {{ counts['conflict'] }}</button>
-    <button class="filter" data-f="unchanged" aria-pressed="false">Unchanged {{ counts['unchanged'] }}</button>
-    <span class="spacer"></span>
-    <a class="btn" href="/history">History</a>
-    <a class="btn" href="/">Rescan</a>
-    <form id="apply-form" method="post" action="/apply" onsubmit="return confirm('Move ' + checkedCount() + ' item(s) into the library? You can undo this from History.');">
-      <button class="btn primary" id="apply-btn"{% if not counts['ready'] %} disabled{% endif %}>Apply <span id="apply-n">{{ counts['ready'] }}</span> ready</button>
-    </form>
+{% extends "base.html" %}
+{% set img = "https://image.tmdb.org/t/p/w154" %}
+{% macro poster_or_icon(kind, chosen) -%}
+  {%- if chosen and chosen.poster -%}
+    <img src="https://image.tmdb.org/t/p/w154{{ chosen.poster }}" alt="" loading="lazy">
+  {%- elif kind == 'episode' -%}
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M7 2l5 4 5-4"/></svg>
+  {%- else -%}
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>
+  {%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+{% set chev %}<svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 6l6 6-6 6"/></svg>{% endset %}
+<div class="page-head">
+  <div>
+    <h1>Inbox</h1>
+    <div class="sub">{% if rows is defined %}{{ rows|length }} item{{ '' if rows|length == 1 else 's' }} in {% endif %}<code>{{ settings.inbox }}</code> · moving to <code>{{ settings.movies_dir }}</code> and <code>{{ settings.tv_dir }}</code></div>
   </div>
+  <span class="spacer"></span>
+  <a class="btn" href="/">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+    Rescan
+  </a>
+</div>
+
+{% if error %}
+  <div class="notice error"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg><div>{{ error }}</div></div>
+{% else %}
+  {% for w in warnings %}
+  <div class="notice warn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17h.01"/></svg><div>{{ w }} Showing names from the file names only.</div></div>
+  {% endfor %}
+  {% if not matching %}
+  <div class="notice"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><div>TMDB lookups are off. Add <code>TMDB_API_KEY</code> to your <code>.env</code> to get official titles, years, episode names and posters.</div></div>
+  {% endif %}
+
+  <div class="tiles">
+    <button class="tile" data-f="all" aria-pressed="true"><div class="n">{{ rows|length }}</div><div class="l"><span class="dot all"></span>All items</div></button>
+    <button class="tile" data-f="ready" aria-pressed="false"><div class="n">{{ counts['ready'] }}</div><div class="l"><span class="dot ready"></span>Ready</div></button>
+    <button class="tile" data-f="needs-review" aria-pressed="false"><div class="n">{{ counts['needs review'] }}</div><div class="l"><span class="dot review"></span>Needs review</div></button>
+    <button class="tile" data-f="conflict" aria-pressed="false"><div class="n">{{ counts['conflict'] }}</div><div class="l"><span class="dot conflict"></span>Conflict</div></button>
+    <button class="tile" data-f="unchanged" aria-pressed="false"><div class="n">{{ counts['unchanged'] }}</div><div class="l"><span class="dot unchanged"></span>Unchanged</div></button>
+  </div>
+
   {% if rows %}
-  <table>
-    <thead><tr><th class="pick">{% if counts['ready'] %}<input type="checkbox" id="pick-all" checked title="Select all ready">{% endif %}</th><th>Status</th><th>Current</th><th></th><th>New name</th>{% if matching %}<th>TMDB match</th>{% endif %}</tr></thead>
-    {% for row in rows %}
+  <div class="toolbar">
+    <input type="search" id="q" placeholder="Filter by name…" autocomplete="off">
+    {% if counts['ready'] %}<label class="select-all"><input type="checkbox" id="pick-all" checked> Select all ready</label>{% endif %}
+  </div>
+
+  <form id="apply-form" method="post" action="/apply"></form>
+  <div class="list">
+  {% for row in rows %}
     {% set cls = row.status|replace(' ', '-') %}
-    <tbody class="item" data-status="{{ cls }}">
-      {% for m in row.moves %}
-      <tr class="{{ 'main' if loop.first else 'sub' }}">
-        <td class="pick">{% if loop.first and row.status == 'ready' %}<input type="checkbox" class="pick" name="ids" value="{{ row.id }}" form="apply-form" checked>{% endif %}</td>
-        <td>{% if loop.first %}<span class="status s-{{ cls }}">{{ row.status }}</span>
-          {% if row.reasons %}<div class="reasons">{{ row.reasons|join('; ') }}</div>{% endif %}
-          {% else %}<span class="reasons">{{ m.kind }}</span>{% endif %}</td>
-        <td class="path">{{ m.source }}</td>
-        <td class="arrow">→</td>
-        <td class="path">{{ m.target }}</td>
-        {% if matching %}<td class="match">{% if loop.first and row.match %}{% set mt = row.match %}
-          {% if mt.chosen %}<a href="https://www.themoviedb.org/{{ mt.kind }}/{{ mt.chosen.tmdb_id }}" target="_blank" rel="noopener">{{ mt.chosen.title }}{% if mt.chosen.year %} ({{ mt.chosen.year }}){% endif %}</a><span class="how">{{ 'auto' if mt.how == 'auto' else 'your choice' }}</span>
-          {% else %}<span class="reasons">no match yet</span>{% endif %}
-          <details class="fix"{% if not mt.chosen %} open{% endif %}>
-            <summary>{{ 'Change' if mt.chosen else 'Pick a match' }}</summary>
+    {% set mt = row.match %}
+    <article class="item s-{{ cls }}" data-status="{{ cls }}" data-text="{{ (row.new_name ~ ' ' ~ row.old_name)|lower }}">
+      <div class="check">{% if row.status == 'ready' %}<input type="checkbox" class="pick" name="ids" value="{{ row.id }}" form="apply-form" checked aria-label="Select">{% endif %}</div>
+      <div class="poster">{{ poster_or_icon(row.kind, mt.chosen if mt else none) }}</div>
+      <div class="body">
+        <div class="meta-row">
+          <span class="pill {{ cls }}">{{ row.status|capitalize }}</span>
+          <span class="tag">{{ 'TV episode' if row.kind == 'episode' else 'Movie' }}</span>
+          {% if mt and mt.chosen %}
+          <span class="tag"><a href="https://www.themoviedb.org/{{ mt.kind }}/{{ mt.chosen.tmdb_id }}" target="_blank" rel="noopener">TMDB {{ mt.chosen.tmdb_id }}</a> · {{ 'your choice' if mt.how == 'chosen' else 'auto ' ~ ([mt.chosen.score * 100, 100]|min)|round|int ~ '%' }}</span>
+          {% endif %}
+        </div>
+        <div class="new-name">{{ row.new_name }}</div>
+        <div class="folder">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          {{ row.new_folder }}
+        </div>
+        <div class="from"><b>from</b>{{ row.old_name }}</div>
+        {% if row.reasons %}<div class="reasons">{% set r = row.reasons|join(' · ') %}{{ r[:1]|upper ~ r[1:] }}</div>{% endif %}
+
+        {% if row.extras %}
+        <details class="files">
+          <summary>{{ chev }}{{ row.extras }} move with it</summary>
+          <div class="moves">
+            {% for m in row.moves %}
+            <div class="move"><span class="k">{{ m.kind|capitalize }}</span><span class="p">{{ m.source }}</span><span class="arrow">→</span><span class="p">{{ m.target }}</span></div>
+            {% endfor %}
+          </div>
+        </details>
+        {% endif %}
+
+        {% if mt %}
+          {% set picker %}
+          <div class="picker">
+            <h4>{{ 'Choose a different match' if mt.chosen else 'Which one is it?' }}</h4>
             {% if mt.candidates %}
-            <form method="post" action="/choose">
-              <input type="hidden" name="key" value="{{ mt.key }}"><input type="hidden" name="kind" value="{{ mt.kind }}">
-              <select name="tmdb_id">{% for c in mt.candidates %}<option value="{{ c.tmdb_id }}"{% if mt.chosen and c.tmdb_id == mt.chosen.tmdb_id %} selected{% endif %}>{{ c.title }}{% if c.year %} ({{ c.year }}){% endif %} · {{ '%.0f'|format(c.score * 100) }}%</option>{% endfor %}</select>
-              <button>Use</button>
-            </form>
+            <div class="cands">
+              {% for c in mt.candidates %}
+              <form class="cand{{ ' current' if mt.chosen and c.tmdb_id == mt.chosen.tmdb_id else '' }}" method="post" action="/choose">
+                <input type="hidden" name="key" value="{{ mt.key }}"><input type="hidden" name="kind" value="{{ mt.kind }}"><input type="hidden" name="tmdb_id" value="{{ c.tmdb_id }}">
+                {% if c.poster %}<img src="{{ img }}{{ c.poster }}" alt="" loading="lazy">{% else %}<span class="ph"></span>{% endif %}
+                <div class="info">
+                  <div class="t" title="{{ c.title }}">{{ c.title }}</div>
+                  {% set pct = ([c.score * 100, 100]|min)|round|int %}<div class="y">{{ c.year or 'year unknown' }} · {{ pct }}% <span class="score" title="{{ pct }}% match"><i style="width: {{ pct }}%"></i></span></div>
+                </div>
+                {% if mt.chosen and c.tmdb_id == mt.chosen.tmdb_id %}<span class="tag">current</span>{% else %}<button class="btn small">Use</button>{% endif %}
+              </form>
+              {% endfor %}
+            </div>
+            {% else %}
+            <div class="y">TMDB found nothing for “{{ row.search }}”.</div>
             {% endif %}
-            <form method="post" action="/choose">
+            <form class="manual" method="post" action="/choose">
               <input type="hidden" name="key" value="{{ mt.key }}"><input type="hidden" name="kind" value="{{ mt.kind }}">
-              <input name="manual" placeholder="TMDB ID or link" size="16"><button>Use</button>
-              <a href="https://www.themoviedb.org/search/{{ mt.kind }}?query={{ row.search|urlencode }}" target="_blank" rel="noopener">search TMDB</a>
+              <span>Not listed?</span>
+              <input type="text" name="manual" placeholder="Paste a TMDB link or ID">
+              <button class="btn small">Use</button>
+              <a href="https://www.themoviedb.org/search/{{ mt.kind }}?query={{ row.search|urlencode }}" target="_blank" rel="noopener">Search TMDB ↗</a>
             </form>
             {% if mt.how == 'chosen' %}
-            <form method="post" action="/forget"><input type="hidden" name="key" value="{{ mt.key }}"><button>Forget my choice</button></form>
+            <form method="post" action="/forget" style="margin-top:8px"><input type="hidden" name="key" value="{{ mt.key }}"><button class="btn small ghost">Forget my choice</button></form>
             {% endif %}
-          </details>
-        {% endif %}</td>{% endif %}
-      </tr>
-      {% endfor %}
-    </tbody>
-    {% endfor %}
-  </table>
+          </div>
+          {% endset %}
+          {% if mt.chosen %}
+          <details class="fix"><summary>{{ chev }}Change match</summary>{{ picker }}</details>
+          {% else %}
+          {{ picker }}
+          {% endif %}
+        {% endif %}
+      </div>
+    </article>
+  {% endfor %}
+  </div>
   {% else %}
-  <p class="empty">No videos found in the inbox.</p>
+  <div class="empty">
+    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></svg>
+    <h3>The inbox is empty</h3>
+    <div>Drop movies or TV episodes into <code>{{ settings.inbox }}</code>, then press Rescan.</div>
+  </div>
   {% endif %}
+
   {% if skipped %}
-  <details>
-    <summary>{{ skipped|length }} files skipped</summary>
-    <table>
-      {% for s in skipped %}<tr><td class="path">{{ s.path }}</td><td class="reasons">{{ s.reason }}</td></tr>{% endfor %}
-    </table>
+  <details class="skipped">
+    <summary>{{ skipped|length }} file{{ '' if skipped|length == 1 else 's' }} skipped</summary>
+    {% for s in skipped %}<div class="skip-row"><span class="p">{{ s.path }}</span><span class="r">{{ s.reason }}</span></div>{% endfor %}
   </details>
   {% endif %}
 {% endif %}
-</main>
-{% if matching %}<footer>This product uses the TMDB API but is not endorsed or certified by TMDB.</footer>{% endif %}
+{% endblock %}
+
+{% block after %}
+{% if rows is defined and counts['ready'] %}
+<div class="actionbar" id="actionbar">
+  <span><span class="count"><span id="apply-n">{{ counts['ready'] }}</span> selected</span> <span class="hint">· undo any time from History</span></span>
+  <button class="btn primary" id="apply-btn" form="apply-form" onclick="return confirm('Move ' + checkedCount() + ' item(s) into the library?\nYou can undo this from History.');">Apply <span id="apply-n2">{{ counts['ready'] }}</span> ready</button>
+</div>
+{% endif %}
 <script>
   function checkedCount() { return document.querySelectorAll('input.pick:checked').length; }
   function refreshCount() {
-    const n = checkedCount(), btn = document.getElementById('apply-btn');
-    if (!btn) return;
+    const n = checkedCount(), bar = document.getElementById('actionbar');
+    if (!bar) return;
     document.getElementById('apply-n').textContent = n;
-    btn.disabled = n === 0;
+    document.getElementById('apply-n2').textContent = n;
+    bar.classList.toggle('hidden', n === 0);
   }
   document.querySelectorAll('input.pick').forEach(c => c.addEventListener('change', refreshCount));
   const all = document.getElementById('pick-all');
   if (all) all.addEventListener('change', () => {
-    document.querySelectorAll('input.pick').forEach(c => { c.checked = all.checked; });
+    document.querySelectorAll('.item:not([hidden]) input.pick').forEach(c => { c.checked = all.checked; });
     refreshCount();
   });
-  document.querySelectorAll('.filter').forEach(b => b.addEventListener('click', () => {
-    document.querySelectorAll('.filter').forEach(x => x.setAttribute('aria-pressed', x === b));
-    const f = b.dataset.f;
-    document.querySelectorAll('tbody.item').forEach(t => { t.hidden = f !== 'all' && t.dataset.status !== f; });
+
+  let filter = 'all';
+  function applyFilter() {
+    const box = document.getElementById('q');
+    const q = box ? box.value.trim().toLowerCase() : '';
+    document.querySelectorAll('.item').forEach(el => {
+      const okStatus = filter === 'all' || el.dataset.status === filter;
+      const okText = !q || el.dataset.text.includes(q);
+      el.hidden = !(okStatus && okText);
+    });
+  }
+  document.querySelectorAll('.tile').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.tile').forEach(x => x.setAttribute('aria-pressed', x === b));
+    filter = b.dataset.f;
+    applyFilter();
   }));
+  const qbox = document.getElementById('q');
+  if (qbox) qbox.addEventListener('input', applyFilter);
 </script>
-</body>
-</html>
+{% endblock %}

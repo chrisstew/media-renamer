@@ -131,7 +131,7 @@ def test_web_apply_history_undo(tmp_path):
     s, _ = setup(tmp_path)
     web = TestClient(create_app(s))
     page = web.get("/").text
-    assert "Apply <span id=\"apply-n\">3</span> ready" in page
+    assert "Apply <span id=\"apply-n2\">3</span> ready" in page
     plan = build_plan(s)
     ids = [item_id(i) for i in plan.items if i.status == "ready"]
 

@@ -162,7 +162,9 @@ def build_plan(
         items.append(PlanItem(parsed, moves, REVIEW if problems else READY, problems, m))
 
     _mark_conflicts(items)
-    items.sort(key=lambda i: (i.parsed.kind, str(i.video.target).lower()))
+    # Things that need you first, then the rest by name.
+    rank = {REVIEW: 0, CONFLICT: 1, READY: 2, UNCHANGED: 3}
+    items.sort(key=lambda i: (rank[i.status], i.parsed.kind, str(i.video.target).lower()))
     return Plan(items, result.skipped, warnings, matching=client is not None)
 
 

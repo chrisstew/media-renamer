@@ -183,7 +183,7 @@ def test_web_choose_and_forget(tmp_path, client):
     app = create_app(settings(tmp_path), client=client)
     web = TestClient(app)
     page = web.get("/").text
-    assert "Pick a match" in page and "The Thing (2011)" in page
+    assert "Which one is it?" in page and "2011" in page
 
     key = choice_key(parse("The Thing.mkv"))
     r = web.post("/choose", data={"key": key, "kind": "movie", "manual": "https://www.themoviedb.org/movie/1091-the-thing"})
@@ -192,7 +192,7 @@ def test_web_choose_and_forget(tmp_path, client):
     assert "your choice" in r.text
 
     r = web.post("/forget", data={"key": key})
-    assert "Pick a match" in r.text
+    assert "Which one is it?" in r.text
 
 
 def test_bad_key_falls_back_with_warning(tmp_path, store):

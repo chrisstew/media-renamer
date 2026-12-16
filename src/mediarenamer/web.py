@@ -9,6 +9,7 @@ from typing import Annotated
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .config import Settings
@@ -29,8 +30,17 @@ def _rel(path: Path, *roots: Path) -> str:
     return str(path)
 
 
+def _summary(moves) -> str:
+    counts: dict[str, int] = {}
+    for mv in moves:
+        counts[mv.kind] = counts.get(mv.kind, 0) + 1
+    words = {"subtitle": "subtitle", "nfo": "NFO file", "extra": "extra"}
+    return " · ".join(f"{n} {words.get(k, k)}{'s' if n > 1 else ''}" for k, n in counts.items())
+
+
 def create_app(settings: Settings | None = None, client: TMDBClient | None = None) -> FastAPI:
     app = FastAPI(title="Media Renamer")
+    app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
     s = settings or Settings.from_env()
     app.state.settings = s
     app.state.store = Store(s.data_dir / "media-renamer.db")
@@ -88,14 +98,21 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
             r["when"] = datetime.fromtimestamp(r["started_at"]).strftime("%d %b %Y %H:%M")
         selected = run or (runs[0]["id"] if runs else None)
         moves = store.run_moves(selected) if selected else []
+        s: Settings = app.state.settings
+        for mv in moves:
+            mv["source_short"] = _rel(Path(mv["source"]), s.inbox.resolve(), s.inbox)
+            mv["target_short"] = _rel(Path(mv["target"]), s.movies_dir.parent, s.tv_dir.parent)
+        sel = next((r for r in runs if r["id"] == selected), None)
         return TEMPLATES.TemplateResponse(
-            request, "history.html", {"runs": runs, "selected": selected, "moves": moves}
+            request, "history.html",
+            {"runs": runs, "selected": selected, "sel": sel, "moves": moves, "page": "history",
+             "settings": s, "matching": app.state.client is not None},
         )
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
         s: Settings = app.state.settings
-        ctx = {"settings": s, "matching": app.state.client is not None, "error": None}
+        ctx = {"settings": s, "matching": app.state.client is not None, "error": None, "page": "inbox"}
         if not s.inbox.is_dir():
             ctx["error"] = f"Inbox folder not found: {s.inbox}"
             return TEMPLATES.TemplateResponse(request, "index.html", ctx)
@@ -126,6 +143,10 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
                         }
                         for mv in item.moves
                     ],
+                    "new_name": item.video.target.name,
+                    "new_folder": _rel(item.video.target.parent, s.movies_dir.parent, s.tv_dir.parent),
+                    "old_name": _rel(item.video.source, inbox, s.inbox),
+                    "extras": _summary(item.moves[1:]),
                 }
             )
         ctx.update(

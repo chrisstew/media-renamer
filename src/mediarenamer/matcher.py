@@ -26,6 +26,8 @@ class Candidate:
     year: int | None
     score: float
     original_title: str | None = None
+    poster: str | None = None  # TMDB poster_path, e.g. "/d5NXSklXo0qyIYkgV94XAgMIckC.jpg"
+    overview: str | None = None
 
 
 @dataclass
@@ -87,7 +89,7 @@ def _candidates(results: list[dict], parsed: ParsedMedia, tv: bool) -> list[Cand
         s += min(float(r.get("popularity") or 0), 100) / 10000
         if tv and parsed.country and parsed.country in (r.get("origin_country") or []):
             s += 0.10  # "The Office (US)" prefers the US show
-        out.append(Candidate(int(r["id"]), title, year, round(s, 3), original))
+        out.append(Candidate(int(r["id"]), title, year, round(s, 3), original, r.get("poster_path"), r.get("overview")))
     out.sort(key=lambda c: c.score, reverse=True)
     return out
 
@@ -133,7 +135,11 @@ def lookup_candidate(client: TMDBClient, kind: str, tmdb_id: int) -> Candidate |
         return None
     title = data.get("name" if kind == "tv" else "title") or ""
     year = _year(data.get("first_air_date" if kind == "tv" else "release_date"))
-    return Candidate(int(data["id"]), title, year, 1.0, data.get("original_name" if kind == "tv" else "original_title"))
+    return Candidate(
+        int(data["id"]), title, year, 1.0,
+        data.get("original_name" if kind == "tv" else "original_title"),
+        data.get("poster_path"), data.get("overview"),
+    )
 
 
 def _fill_episodes(m: Match, parsed: ParsedMedia, client: TMDBClient) -> None:
