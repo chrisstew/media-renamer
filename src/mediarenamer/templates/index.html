@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media Renamer</title>
+<style>
+  :root { --bg:#fafaf9; --fg:#1c1917; --muted:#78716c; --line:#e7e5e4; --card:#fff;
+          --ready:#15803d; --review:#b45309; --conflict:#b91c1c; --unchanged:#78716c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#1c1917; --fg:#f5f5f4; --muted:#a8a29e; --line:#44403c; --card:#292524; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:20px 28px 12px; border-bottom:1px solid var(--line); }
+  h1 { margin:0 0 4px; font-size:20px; }
+  .meta { color:var(--muted); font-size:13px; }
+  .meta code { font-size:12px; }
+  main { padding:16px 28px 40px; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
+  .filter { border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:999px;
+            padding:5px 12px; cursor:pointer; font:inherit; }
+  .filter[aria-pressed="true"] { border-color:var(--fg); font-weight:600; }
+  .spacer { flex:1; }
+  .btn { border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:6px; padding:6px 12px;
+         font:inherit; cursor:pointer; text-decoration:none; }
+  .btn[disabled] { opacity:.5; cursor:not-allowed; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); font-weight:600; }
+  td.path { font-family:ui-monospace, monospace; font-size:12.5px; word-break:break-all; }
+  .sub td { padding-top:2px; padding-bottom:2px; color:var(--muted); border-bottom:none; }
+  .sub td.path { font-size:12px; }
+  .status { font-weight:600; font-size:12px; white-space:nowrap; }
+  .s-ready { color:var(--ready); } .s-needs-review { color:var(--review); }
+  .s-conflict { color:var(--conflict); } .s-unchanged { color:var(--unchanged); }
+  .reasons { color:var(--muted); font-size:12px; }
+  .arrow { color:var(--muted); }
+  details { margin-top:22px; }
+  .error { padding:16px; border:1px solid var(--conflict); border-radius:8px; color:var(--conflict); }
+  .empty { color:var(--muted); padding:20px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Media Renamer</h1>
+  <div class="meta">Inbox <code>{{ settings.inbox }}</code> → Movies <code>{{ settings.movies_dir }}</code>, TV <code>{{ settings.tv_dir }}</code>. Preview only: nothing is moved yet.</div>
+</header>
+<main>
+{% if error %}
+  <div class="error">{{ error }}</div>
+{% else %}
+  <div class="bar">
+    <button class="filter" data-f="all" aria-pressed="true">All {{ rows|length }}</button>
+    <button class="filter" data-f="ready" aria-pressed="false">Ready {{ counts['ready'] }}</button>
+    <button class="filter" data-f="needs-review" aria-pressed="false">Needs review {{ counts['needs review'] }}</button>
+    <button class="filter" data-f="conflict" aria-pressed="false">Conflict {{ counts['conflict'] }}</button>
+    <button class="filter" data-f="unchanged" aria-pressed="false">Unchanged {{ counts['unchanged'] }}</button>
+    <span class="spacer"></span>
+    <a class="btn" href="/">Rescan</a>
+    <button class="btn" disabled title="Arrives in phase 3">Apply</button>
+  </div>
+  {% if rows %}
+  <table>
+    <thead><tr><th>Status</th><th>Current</th><th></th><th>New name</th></tr></thead>
+    {% for row in rows %}
+    {% set cls = row.status|replace(' ', '-') %}
+    <tbody class="item" data-status="{{ cls }}">
+      {% for m in row.moves %}
+      <tr class="{{ 'main' if loop.first else 'sub' }}">
+        <td>{% if loop.first %}<span class="status s-{{ cls }}">{{ row.status }}</span>
+          {% if row.reasons %}<div class="reasons">{{ row.reasons|join('; ') }}</div>{% endif %}
+          {% else %}<span class="reasons">{{ m.kind }}</span>{% endif %}</td>
+        <td class="path">{{ m.source }}</td>
+        <td class="arrow">→</td>
+        <td class="path">{{ m.target }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="empty">No videos found in the inbox.</p>
+  {% endif %}
+  {% if skipped %}
+  <details>
+    <summary>{{ skipped|length }} files skipped</summary>
+    <table>
+      {% for s in skipped %}<tr><td class="path">{{ s.path }}</td><td class="reasons">{{ s.reason }}</td></tr>{% endfor %}
+    </table>
+  </details>
+  {% endif %}
+{% endif %}
+</main>
+<script>
+  document.querySelectorAll('.filter').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.filter').forEach(x => x.setAttribute('aria-pressed', x === b));
+    const f = b.dataset.f;
+    document.querySelectorAll('tbody.item').forEach(t => { t.hidden = f !== 'all' && t.dataset.status !== f; });
+  }));
+</script>
+</body>
+</html>

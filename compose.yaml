@@ -1,0 +1,22 @@
+services:
+  media-renamer:
+    build:
+      context: .
+      args:
+        PUID: ${PUID:-1000}
+        PGID: ${PGID:-1000}
+    container_name: media-renamer
+    ports:
+      - "8080:8080"
+    environment:
+      MR_MEDIA_ROOT: /media
+      MR_INBOX: /media/inbox
+      MR_MOVIES_DIR: /media/Movies
+      MR_TV_DIR: /media/TV
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+    volumes:
+      # Mount the share's root as ONE volume so moves are instant renames, not copies.
+      - ${MEDIA_SHARE:-/mnt/media}:/media
+      # App database (cache, choices, undo journal) on local disk.
+      - ./data:/data
+    restart: unless-stopped
