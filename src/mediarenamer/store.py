@@ -20,9 +20,15 @@ CREATE TABLE IF NOT EXISTS choices (
     tmdb_id    INTEGER NOT NULL,
     chosen_at  REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS decisions (
+    item_id    TEXT PRIMARY KEY,   -- what to do with a duplicate: "replace" | "keep"
+    choice     TEXT NOT NULL,
+    decided_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS runs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at  REAL NOT NULL,
+    kind        TEXT NOT NULL DEFAULT 'apply',   -- apply | cleanup
     finished_at REAL,
     undone_at   REAL
 );
@@ -53,6 +59,10 @@ class Store:
         self._lock = threading.Lock()
         with self._lock:
             self._db.executescript(SCHEMA)
+            # Databases made before cleanup runs existed lack runs.kind.
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(runs)")}
+            if "kind" not in cols:
+                self._db.execute("ALTER TABLE runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'apply'")
             self._db.commit()
 
     # --- cache -------------------------------------------------------------
@@ -92,10 +102,25 @@ class Store:
             self._db.execute("DELETE FROM choices WHERE key = ?", (key,))
             self._db.commit()
 
-    # --- journal -----------------------------------------------------------
-    def start_run(self) -> int:
+    # --- duplicate decisions -------------------------------------------------
+    def get_decision(self, item_id: str) -> str | None:
         with self._lock:
-            cur = self._db.execute("INSERT INTO runs (started_at) VALUES (?)", (time.time(),))
+            row = self._db.execute("SELECT choice FROM decisions WHERE item_id = ?", (item_id,)).fetchone()
+        return row[0] if row else None
+
+    def set_decision(self, item_id: str, choice: str | None) -> None:
+        if choice is None:
+            self._exec("DELETE FROM decisions WHERE item_id = ?", (item_id,))
+        else:
+            self._exec(
+                "INSERT OR REPLACE INTO decisions (item_id, choice, decided_at) VALUES (?, ?, ?)",
+                (item_id, choice, time.time()),
+            )
+
+    # --- journal -----------------------------------------------------------
+    def start_run(self, kind: str = "apply") -> int:
+        with self._lock:
+            cur = self._db.execute("INSERT INTO runs (started_at, kind) VALUES (?, ?)", (time.time(), kind))
             self._db.commit()
             return int(cur.lastrowid)
 
@@ -136,15 +161,18 @@ class Store:
     def runs(self, limit: int = 50) -> list[dict]:
         with self._lock:
             rows = self._db.execute(
-                """SELECT r.id, r.started_at, r.finished_at, r.undone_at,
+                """SELECT r.id, r.kind, r.started_at, r.finished_at, r.undone_at,
                           SUM(m.state = 'done'), SUM(m.state IN ('failed', 'undo_failed')),
                           SUM(m.state = 'undone'), SUM(m.kind = 'video'), COUNT(m.seq)
                    FROM runs r LEFT JOIN moves m ON m.run_id = r.id
                    GROUP BY r.id ORDER BY r.id DESC LIMIT ?""",
                 (limit,),
             ).fetchall()
-        keys = ("id", "started_at", "finished_at", "undone_at", "done", "failed", "undone", "videos", "files")
-        return [{k: (v or 0) if k not in ("finished_at", "undone_at") else v for k, v in zip(keys, r)} for r in rows]
+        keys = ("id", "kind", "started_at", "finished_at", "undone_at", "done", "failed", "undone", "videos", "files")
+        return [
+            {k: (v or 0) if k not in ("kind", "finished_at", "undone_at") else v for k, v in zip(keys, r)}
+            for r in rows
+        ]
 
     def _exec(self, sql: str, params: tuple) -> None:
         with self._lock:

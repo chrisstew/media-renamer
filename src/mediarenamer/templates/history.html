@@ -8,6 +8,9 @@
   </div>
 </div>
 
+{% if notice %}
+<div class="notice {{ '' if notice[0] else 'error' }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg><div>{{ notice[1] }}</div></div>
+{% endif %}
 {% if not runs %}
   <div class="empty">
     <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -19,19 +22,35 @@
   <div class="runs">
     {% for r in runs %}
     <a class="run{{ ' active' if r.id == selected else '' }}" href="/history?run={{ r.id }}">
-      <div class="top"><span class="id">Run #{{ r.id }}</span>
+      <div class="top"><span class="id">{{ 'Cleanup' if r.kind == 'cleanup' else 'Run' }} #{{ r.id }}</span>
         {% if r.undone_at %}<span class="pill unchanged">Undone</span>{% elif r.failed %}<span class="pill conflict">{{ r.failed }} problem{{ '' if r.failed == 1 else 's' }}</span>{% else %}<span class="pill ready">Applied</span>{% endif %}
       </div>
       <div class="when">{{ r.when }}</div>
-      <div class="stats">{{ r.videos }} item{{ '' if r.videos == 1 else 's' }} · {{ r.files }} file{{ '' if r.files == 1 else 's' }}{% if r.undone %} · {{ r.undone }} moved back{% endif %}</div>
+      <div class="stats">{% if r.kind == 'cleanup' %}leftovers to trash{% else %}{{ r.videos }} item{{ '' if r.videos == 1 else 's' }}{% endif %} · {{ r.files }} file{{ '' if r.files == 1 else 's' }}{% if r.undone %} · {{ r.undone }} moved back{% endif %}</div>
     </a>
     {% endfor %}
+    <div class="side-card">
+      <h3>Trash</h3>
+      <p>{% if trash_count %}{{ trash_count }} file{{ '' if trash_count == 1 else 's' }}, {{ trash_bytes|size }}. Replaced copies, discarded duplicates and cleaned-up leftovers wait here so runs can be undone.{% else %}Empty.{% endif %}</p>
+      {% if trash_count %}
+      <form method="post" action="/empty-trash" onsubmit="return confirm('Delete {{ trash_count }} file(s) in the trash for good?\nRuns that used the trash can then no longer be fully undone.');">
+        <button class="btn small">Empty trash</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if jellyfin %}
+    <div class="side-card">
+      <h3>Jellyfin</h3>
+      <p>A library scan starts automatically after each Apply.</p>
+      <form method="post" action="/jellyfin-refresh"><button class="btn small">Scan library now</button></form>
+    </div>
+    {% endif %}
   </div>
 
   {% if sel %}
   <section class="panel">
     <div class="panel-head">
-      <h2>Run #{{ sel.id }} <span class="when" style="font-weight:400; color:var(--muted); font-size:13px">· {{ sel.when }}</span></h2>
+      <h2>{{ 'Cleanup' if sel.kind == 'cleanup' else 'Run' }} #{{ sel.id }} <span class="when" style="font-weight:400; color:var(--muted); font-size:13px">· {{ sel.when }}</span></h2>
       {% if not sel.undone_at and sel.done %}
       <form method="post" action="/undo" onsubmit="return confirm('Move the files of run #{{ sel.id }} back to where they were?');">
         <input type="hidden" name="run_id" value="{{ sel.id }}">

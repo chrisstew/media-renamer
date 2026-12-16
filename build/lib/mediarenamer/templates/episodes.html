@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Missing episodes · Media Renamer{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Missing episodes</h1>
+    <div class="sub">Aired episodes you don't have, for the seasons in your TV folder.</div>
+  </div>
+</div>
+
+{% if not matching %}
+  <div class="notice"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><div>This needs TMDB. Add <code>TMDB_API_KEY</code> to your <code>.env</code>.</div></div>
+{% elif not reports %}
+  <div class="empty">
+    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M7 2l5 4 5-4"/></svg>
+    <h3>No shows to check yet</h3>
+    <div>Shows appear here once they are in your TV folder with a <code>[tmdbid-…]</code> tag, which Apply adds.</div>
+  </div>
+{% else %}
+  <div class="shows">
+  {% for r in reports %}
+    <article class="show">
+      <div class="poster">{% if r.poster %}<img src="https://image.tmdb.org/t/p/w154{{ r.poster }}" alt="" loading="lazy">{% else %}<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M7 2l5 4 5-4"/></svg>{% endif %}</div>
+      <div>
+        <div class="meta-row">
+          {% if r.missing_count %}<span class="pill needs-review">{{ r.missing_count }} missing</span>{% else %}<span class="pill ready">Complete</span>{% endif %}
+          <a class="tag" href="https://www.themoviedb.org/tv/{{ r.tmdb_id }}" target="_blank" rel="noopener">TMDB {{ r.tmdb_id }}</a>
+        </div>
+        <h3>{{ r.name }}</h3>
+        {% if r.error %}<div class="reasons">{{ r.error }}</div>{% endif %}
+        {% for s in r.seasons %}
+        <div class="season">
+          <div><b>{{ 'Specials' if s.season == 0 else 'Season ' ~ s.season }}</b></div>
+          <div>{{ s.have }} of {{ s.aired }}<div class="bar"><i style="width: {{ (100 * s.have / s.aired)|round|int if s.aired else 100 }}%"></i></div></div>
+          <div>
+            {% if s.missing %}
+            <div class="eps">{% for e, t in s.missing %}<span class="ep" title="{{ t }}">E{{ '%02d'|format(e) }}{% if t %} · {{ t }}{% endif %}</span>{% endfor %}</div>
+            {% else %}<span class="complete">All aired episodes</span>{% endif %}
+          </div>
+        </div>
+        {% endfor %}
+        {% if r.seasons_not_owned %}
+        <div class="season"><div style="color:var(--muted)">Not in library</div><div style="grid-column: span 2; color:var(--muted)">Season{{ '' if r.seasons_not_owned|length == 1 else 's' }} {{ r.seasons_not_owned|join(', ') }}</div></div>
+        {% endif %}
+      </div>
+    </article>
+  {% endfor %}
+  </div>
+{% endif %}
+{% if untagged %}
+<details class="skipped">
+  <summary>{{ untagged|length }} show folder{{ '' if untagged|length == 1 else 's' }} not checked (no TMDB tag)</summary>
+  {% for u in untagged %}<div class="skip-row"><span class="p">{{ u }}</span><span class="r">rename through the inbox to check it</span></div>{% endfor %}
+</details>
+{% endif %}
+{% endblock %}

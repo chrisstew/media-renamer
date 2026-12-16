@@ -1,4 +1,4 @@
-"""Command line: ``media-renamer serve | plan | apply | history | undo | demo``.
+"""Command line: ``media-renamer serve | plan | apply | cleanup | history | undo | demo``.
 
 Run ``media-renamer --help`` (or ``python -m mediarenamer --help``) for details.
 """
@@ -111,6 +111,30 @@ def cmd_apply(args: argparse.Namespace) -> None:
     for path, err in result.failed:
         print(f"  FAILED {path}: {err}")
     print(f"Undo with:  media-renamer undo {result.run_id}")
+    if result.moved and s.jellyfin_url and s.jellyfin_api_key:
+        from .jellyfin import refresh_library
+
+        print(refresh_library(s.jellyfin_url, s.jellyfin_api_key)[1])
+
+
+def cmd_cleanup(args: argparse.Namespace) -> None:
+    from .executor import apply_cleanup
+    from .planner import build_plan, cleanup_moves
+
+    s, store, client = _setup(args)
+    moves, empty = cleanup_moves(build_plan(s, client, store), s)
+    if not moves and not empty:
+        print("No leftovers to clean up.")
+        return
+    for m in moves:
+        print(f"  file    {m.source.relative_to(s.inbox.resolve())}")
+    for d in empty:
+        print(f"  folder  {d.relative_to(s.inbox.resolve())}")
+    if not args.yes and input(f"\nMove {len(moves)} file(s) to the trash and remove empty folders? [y/N] ").strip().lower() != "y":
+        print("Cancelled, nothing moved.")
+        return
+    result = apply_cleanup(moves, empty, store, s.inbox)
+    print(f"Cleanup #{result.run_id}: moved {result.moved} file(s) to the trash. Undo with: media-renamer undo {result.run_id}")
 
 
 def cmd_history(args: argparse.Namespace) -> None:
@@ -131,7 +155,7 @@ def cmd_undo(args: argparse.Namespace) -> None:
 
     s, store, _ = _setup(args, need_inbox=False)
     try:
-        result = undo_run(args.run, store, [s.movies_dir, s.tv_dir])
+        result = undo_run(args.run, store, [s.movies_dir, s.tv_dir, s.trash_dir])
     except ValueError as e:
         sys.exit(str(e))
     print(f"Moved {result.moved} file(s) back.")
@@ -180,6 +204,11 @@ def main(argv: list[str] | None = None) -> None:
     folders(p)
     p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     p.set_defaults(func=cmd_apply)
+
+    p = sub.add_parser("cleanup", help="move leftovers (samples, .txt, junk) to the trash")
+    folders(p)
+    p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    p.set_defaults(func=cmd_cleanup)
 
     p = sub.add_parser("history", help="list applied runs")
     p.set_defaults(func=cmd_history)

@@ -19,7 +19,7 @@ TV/The Expanse/Season 01/The Expanse S01E01 - Dulcinea.mkv
 | 1 | Scan inbox, parse names, Jellyfin naming, preview page | done |
 | 2 | TMDB matching, review controls, `[tmdbid-…]` tags | done |
 | 3 | Apply and undo with a journal | done |
-| 4 | Go live, Jellyfin rescan after apply, Docker | next |
+| 4 | Duplicates, leftovers cleanup, missing episodes, Jellyfin rescan, Docker | done |
 
 ## Run it on your computer
 
@@ -70,10 +70,41 @@ rows can be applied; rows that need review or have a conflict are left in the in
   created. A file that changed size since it was moved (for example re-encoded) is left alone and
   reported.
 
-The same from the terminal: `media-renamer apply`, `media-renamer history`, `media-renamer undo 3`.
+The same from the terminal: `media-renamer apply`, `media-renamer cleanup`, `media-renamer history`,
+`media-renamer undo 3`.
 
 **First time on real files:** try it on the demo or a copy first, then on a small part of your
 inbox, and check the result in Jellyfin before doing the rest.
+
+## Duplicates
+
+If a movie or episode is already in your library (even in a folder named without the year or
+TMDB tag), the item is marked **duplicate** and nothing happens until you choose. Both copies are
+shown with their resolution and size. **Use the new one** moves the library copy to the trash
+when you Apply; **Keep the library one** moves the new file to the trash instead. **Change**
+clears your choice.
+
+## Leftovers and the trash
+
+Samples, `.txt` files and other junk in the inbox are listed under **Leftovers**, together with
+the folders that will be empty afterwards. **Move to trash** moves them as a run you can undo.
+Orphaned subtitles and extras are never cleaned up automatically; they are listed as "left alone".
+
+The trash is `.media-renamer-trash` inside the inbox (hidden from scans, and on the same share so
+moves are instant). **Empty trash** on the History page deletes it for good; runs that used the
+trash can then no longer be fully undone. From the terminal: `media-renamer cleanup`.
+
+## Missing episodes
+
+**Missing episodes** lists, for every show in your TV folder with a `[tmdbid-…]` tag, the aired
+episodes you don't have in the seasons you do have, plus seasons you have none of. Shows without a
+tag are listed separately; renaming them through the inbox adds the tag.
+
+## Jellyfin
+
+Set `JELLYFIN_URL` (for example `http://192.168.1.10:8096`) and `JELLYFIN_API_KEY` (Jellyfin
+Dashboard, API Keys) in `.env`. After each Apply the app asks Jellyfin to scan its libraries, and
+History has a **Scan library now** button.
 
 ## TMDB matching
 
@@ -102,11 +133,19 @@ media-renamer serve --inbox corpus --movies out/Movies --tv out/TV
 This creates empty files with the same names, so you can preview (and later apply and undo) safely.
 On Windows, `dir /s /b M:\inbox > names.txt` produces the list.
 
-## Docker (later)
+## Docker
 
-`Dockerfile` and `compose.yaml` are kept for when the app is ready to live on the server.
-Mount the share's root as one volume so moves are instant renames, set `MEDIA_SHARE`, `PUID`
-and `PGID` in `.env`, then `docker compose up -d --build`.
+When you are happy with it locally, run it on the server:
+
+1. Mount the network share on the Docker host, for example at `/mnt/media`, with `inbox`,
+   `Movies` and `TV` inside it. Mount the share's root as one volume so moves are instant renames.
+2. `cp .env.example .env` and set `MEDIA_SHARE`, `PUID`, `PGID` (the user that owns the files),
+   `TMDB_API_KEY` and, optionally, the Jellyfin settings. The folder settings come from
+   `compose.yaml`, so leave `MR_INBOX` and friends empty.
+3. `docker compose up -d --build`, then open `http://<server>:8080`.
+
+The database lives in `./data` next to `compose.yaml`. Copy your local `data/media-renamer.db`
+there to keep your TMDB choices and History.
 
 ## Settings
 
@@ -119,6 +158,8 @@ and `PGID` in `.env`, then `docker compose up -d --build`.
 | `MR_MIN_VIDEO_SIZE_MB` | `0` | Skip videos smaller than this |
 | `TMDB_API_KEY` | none | Turns on TMDB matching |
 | `MR_TMDB_LANGUAGE` | `en-US` | Language for titles and episode names |
-| `MR_DATA_DIR` | `./data` | Where the database (cache, choices) is kept |
+| `MR_DATA_DIR` | `./data` | Where the database (cache, choices, journal) is kept |
+| `JELLYFIN_URL` | none | Jellyfin address, for the scan after Apply |
+| `JELLYFIN_API_KEY` | none | Jellyfin API key |
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.

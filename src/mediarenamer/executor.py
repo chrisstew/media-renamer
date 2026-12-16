@@ -13,18 +13,17 @@ Safety rules:
 from __future__ import annotations
 
 import errno
-import hashlib
 import os
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .planner import READY, Plan, PlanItem
+from .planner import READY, Move, Plan, PlanItem
 from .store import Store
 
 
 def item_id(item: PlanItem) -> str:
-    return hashlib.sha1(str(item.video.source).encode()).hexdigest()[:12]
+    return item.id
 
 
 @dataclass
@@ -87,35 +86,70 @@ def _remove_empty_dirs(start: Path, stop_at: Path) -> None:
 def apply_plan(plan: Plan, store: Store, inbox: Path, only: set[str] | None = None) -> RunResult:
     """Move every ready item (or only those whose ``item_id`` is in ``only``)."""
     chosen = [i for i in plan.items if i.status == READY and (only is None or item_id(i) in only)]
-    result = RunResult(run_id=None, skipped_items=len(plan.items) - len(chosen))
-    if not chosen:
-        return result
+    result = _run([m for i in chosen for m in i.moves], store, inbox, "apply")
+    result.skipped_items = len(plan.items) - len(chosen)
+    return result
 
-    run_id = store.start_run()
+
+def apply_cleanup(moves: list[Move], empty_dirs: list[Path], store: Store, inbox: Path) -> RunResult:
+    """Move leftovers to the trash (undoable), then remove the inbox folders left empty."""
+    result = _run(moves, store, inbox, "cleanup")
+    for d in sorted(empty_dirs, key=lambda p: len(p.parts), reverse=True):
+        for sub in sorted((p for p in d.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+            _try_rmdir(sub)
+        _try_rmdir(d)
+    return result
+
+
+def _try_rmdir(d: Path) -> None:
+    try:
+        d.rmdir()
+    except OSError:
+        pass
+
+
+def _run(moves: list[Move], store: Store, inbox: Path, kind: str) -> RunResult:
+    result = RunResult(run_id=None)
+    if not moves:
+        return result
+    run_id = store.start_run(kind)
     result.run_id = run_id
-    seq = 0
-    for item in chosen:
-        for mv in item.moves:
-            seq += 1
-            try:
-                size = mv.source.stat().st_size
-            except OSError as e:
-                result.failed.append((str(mv.source), f"cannot read source: {e.strerror}"))
-                continue
-            store.add_move(run_id, seq, str(mv.source), str(mv.target), mv.kind, size)
-            try:
-                _make_parents(mv.target, run_id, store)
-                _move_file(mv.source, mv.target)
-            except OSError as e:
-                msg = str(e) if isinstance(e, FileExistsError) else (e.strerror or str(e))
-                store.set_move_state(run_id, seq, "failed", msg)
-                result.failed.append((str(mv.source), msg))
-                continue
-            store.set_move_state(run_id, seq, "done")
-            result.moved += 1
-            _remove_empty_dirs(mv.source.parent, inbox)
+    for seq, mv in enumerate(moves, start=1):
+        try:
+            size = mv.source.stat().st_size
+        except OSError as e:
+            result.failed.append((str(mv.source), f"cannot read source: {e.strerror}"))
+            continue
+        store.add_move(run_id, seq, str(mv.source), str(mv.target), mv.kind, size)
+        try:
+            _make_parents(mv.target, run_id, store)
+            _move_file(mv.source, mv.target)
+        except OSError as e:
+            msg = str(e) if isinstance(e, FileExistsError) else (e.strerror or str(e))
+            store.set_move_state(run_id, seq, "failed", msg)
+            result.failed.append((str(mv.source), msg))
+            continue
+        store.set_move_state(run_id, seq, "done")
+        result.moved += 1
+        _remove_empty_dirs(mv.source.parent, inbox)
+        if mv.kind == "replaced":
+            _try_rmdir(mv.source.parent)  # the old copy's library folder, if now empty
     store.finish_run(run_id)
     return result
+
+
+def trash_size(trash: Path) -> tuple[int, int]:
+    """(file count, bytes) in the trash."""
+    files = [f for f in trash.rglob("*") if f.is_file()] if trash.is_dir() else []
+    return len(files), sum(f.stat().st_size for f in files)
+
+
+def empty_trash(trash: Path) -> int:
+    """Delete the trash for good. Runs that used it can then no longer be fully undone."""
+    count, _ = trash_size(trash)
+    if trash.is_dir():
+        shutil.rmtree(trash)
+    return count
 
 
 def undo_run(run_id: int, store: Store, library_roots: list[Path]) -> RunResult:

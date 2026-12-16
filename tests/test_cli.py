@@ -11,7 +11,7 @@ def test_demo_then_plan(tmp_path, capsys, monkeypatch):
     main(["plan", "--inbox", "demo/inbox", "--movies", "demo/Movies", "--tv", "demo/TV"])
     out = capsys.readouterr().out
     assert "Dune (2021).mkv" in out
-    assert "conflict: 2" in out  # Arrival 720p and 1080p, also already in the library
+    assert "duplicate: 2" in out  # Arrival 720p and 1080p, already in the library
     assert "needs review: 1" in out  # the home video
 
 

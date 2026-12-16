@@ -3,7 +3,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from mediarenamer.config import Settings
-from mediarenamer.planner import CONFLICT, READY, REVIEW, build_plan
+from mediarenamer.planner import CONFLICT, DUPLICATE, READY, REVIEW, build_plan
 from mediarenamer.web import create_app
 
 
@@ -66,8 +66,8 @@ def test_conflicts(tmp_path):
     by_src = {i.video.source.name: i for i in plan.items}
     assert by_src["Dune.2021.720p.mkv"].status == CONFLICT
     assert by_src["Dune.2021.1080p.mkv"].status == CONFLICT
-    assert by_src["Arrival.2016.mkv"].status == CONFLICT
-    assert "already exists" in by_src["Arrival.2016.mkv"].reasons[0]
+    assert by_src["Arrival.2016.mkv"].status == DUPLICATE
+    assert "already in your library" in by_src["Arrival.2016.mkv"].reasons[0]
 
 
 def test_plan_touches_nothing(tmp_path):

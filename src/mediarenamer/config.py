@@ -24,6 +24,9 @@ def load_dotenv(path: Path = Path(".env")) -> None:
         os.environ.setdefault(key.strip(), value)
 
 
+TRASH_NAME = ".media-renamer-trash"
+
+
 @dataclass(frozen=True)
 class Settings:
     inbox: Path
@@ -33,6 +36,16 @@ class Settings:
     tmdb_api_key: str | None = None
     data_dir: Path = Path("data")  # SQLite database: TMDB cache, your choices, undo journal
     tmdb_language: str = "en-US"
+    jellyfin_url: str | None = None
+    jellyfin_api_key: str | None = None
+
+    @property
+    def trash_dir(self) -> Path:
+        """Replaced, discarded and cleaned-up files go here, so every change can be undone.
+
+        It sits inside the inbox (hidden from the scan) so moves stay on the same share.
+        """
+        return self.inbox / TRASH_NAME
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -51,4 +64,6 @@ class Settings:
             tmdb_api_key=os.environ.get("TMDB_API_KEY") or None,
             data_dir=path("MR_DATA_DIR", Path("data")),
             tmdb_language=os.environ.get("MR_TMDB_LANGUAGE") or "en-US",
+            jellyfin_url=(os.environ.get("JELLYFIN_URL") or "").rstrip("/") or None,
+            jellyfin_api_key=os.environ.get("JELLYFIN_API_KEY") or None,
         )

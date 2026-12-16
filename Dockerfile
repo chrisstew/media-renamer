@@ -2,7 +2,8 @@ FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    MR_MEDIA_ROOT=/media
+    MR_MEDIA_ROOT=/media \
+    MR_DATA_DIR=/data
 
 WORKDIR /app
 COPY pyproject.toml README.md ./
