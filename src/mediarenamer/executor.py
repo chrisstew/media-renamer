@@ -19,7 +19,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .planner import READY, Move, Plan, PlanItem
+from .config import TRASH_NAME
 from .store import Store
+
+IGNORE_FILE = ".ignore"  # an empty one makes Jellyfin skip the folder
+TRASH_KINDS = ("replaced", "discarded", "cleanup")
 
 
 def item_id(item: PlanItem) -> str:
@@ -138,6 +142,8 @@ def _run(moves: list[Move], store: Store, inbox: Path | list[Path], kind: str) -
         store.add_move(run_id, seq, str(mv.source), str(mv.target), mv.kind, size)
         try:
             _make_parents(mv.target, run_id, store)
+            if mv.kind in TRASH_KINDS:
+                _mark_trash(mv.target)
             _move_file(mv.source, mv.target)
         except OSError as e:
             msg = str(e) if isinstance(e, FileExistsError) else (e.strerror or str(e))
@@ -156,18 +162,39 @@ def _run(moves: list[Move], store: Store, inbox: Path | list[Path], kind: str) -
     return result
 
 
-def trash_size(trash: Path) -> tuple[int, int]:
-    """(file count, bytes) in the trash."""
-    files = [f for f in trash.rglob("*") if f.is_file()] if trash.is_dir() else []
+def _trash_list(trash: Path | list[Path]) -> list[Path]:
+    return [trash] if isinstance(trash, Path) else list(trash)
+
+
+def trash_size(trash: Path | list[Path]) -> tuple[int, int]:
+    """(file count, bytes) in the trash folder(s)."""
+    files = [
+        f for t in _trash_list(trash) if t.is_dir()
+        for f in t.rglob("*") if f.is_file() and f != t / IGNORE_FILE
+    ]
     return len(files), sum(f.stat().st_size for f in files)
 
 
-def empty_trash(trash: Path) -> int:
+def empty_trash(trash: Path | list[Path]) -> int:
     """Delete the trash for good. Runs that used it can then no longer be fully undone."""
     count, _ = trash_size(trash)
-    if trash.is_dir():
-        shutil.rmtree(trash)
+    for t in _trash_list(trash):
+        if t.is_dir():
+            shutil.rmtree(t)
     return count
+
+
+def _mark_trash(target: Path) -> None:
+    """Put an empty ``.ignore`` in the trash folder a move goes to, so Jellyfin skips it."""
+    for d in target.parents:
+        if d.name == TRASH_NAME:
+            marker = d / IGNORE_FILE
+            if not marker.exists():
+                try:
+                    marker.touch()
+                except OSError:
+                    pass
+            return
 
 
 def undo_run(run_id: int, store: Store, library_roots: list[Path]) -> RunResult:

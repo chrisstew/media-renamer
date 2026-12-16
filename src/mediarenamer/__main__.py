@@ -157,7 +157,7 @@ def cmd_undo(args: argparse.Namespace) -> None:
 
     s, store, _ = _setup(args, need_inbox=False)
     try:
-        result = undo_run(args.run, store, [s.movies_dir, s.tv_dir, s.trash_dir])
+        result = undo_run(args.run, store, [s.movies_dir, s.tv_dir, *s.trash_dirs])
     except ValueError as e:
         sys.exit(str(e))
     print(f"Moved {result.moved} file(s) back.")

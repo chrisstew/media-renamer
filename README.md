@@ -105,8 +105,9 @@ Samples, `.txt` files and other junk in the inbox are listed under **Leftovers**
 the folders that will be empty afterwards. **Move to trash** moves them as a run you can undo.
 Orphaned subtitles and extras are never cleaned up automatically; they are listed as "left alone".
 
-The trash is `.media-renamer-trash` inside the inbox (hidden from scans, and on the same share so
-moves are instant). **Empty trash** on the History page deletes it for good; runs that used the
+The trash is a hidden `.media-renamer-trash` folder at the top of the inbox, Movies and TV;
+a file goes to the one in its own folder, so moving it there is instant. Scans skip it, and an
+empty `.ignore` file inside tells Jellyfin to skip it too. **Empty trash** on the History page deletes it for good; runs that used the
 trash can then no longer be fully undone. From the terminal: `media-renamer cleanup`.
 
 ## Missing episodes
@@ -152,12 +153,25 @@ On Windows, `dir /s /b M:\inbox > names.txt` produces the list.
 
 When you are happy with it locally, run it on the server:
 
-1. Mount the network share on the Docker host, for example at `/mnt/media`, with `inbox`,
-   `Movies` and `TV` inside it. Mount the share's root as one volume so moves are instant renames.
-2. `cp .env.example .env` and set `MEDIA_SHARE`, `PUID`, `PGID` (the user that owns the files),
+1. Make the inbox, Movies and TV folders available on the Docker host (for example the network
+   share mounted at `/mnt/media`). `compose.yaml` mounts each of the three on its own.
+2. `cp .env.example .env` and set `INBOX_DIR`, `MOVIES_DIR`, `TV_DIR` (the folders on the host),
+   `PUID`, `PGID` (the user that owns the files),
    `TMDB_API_KEY` and, optionally, the Jellyfin settings. The folder settings come from
    `compose.yaml`, so leave `MR_INBOX` and friends empty.
 3. `docker compose up -d --build`, then open `http://<server>:8080`.
+
+**Separate mounts and moves.** Inside the container the three folders are separate mounts, so a
+file going from the inbox into Movies or TV can't be renamed across; it is copied to
+`<name>.partial`, the size is checked, it is renamed into place, and only then is the original
+deleted. Nothing is overwritten, and Undo copies it back the same way. The cost is time: a 20 GB
+movie takes as long as the share needs to copy 20 GB (the page waits until it is done), and the
+inbox needs to be on a disk with room for a second copy while it runs. Renames inside the Library
+tab stay instant, because the file stays in the same folder.
+
+Each folder has its own hidden `.media-renamer-trash`, so trashing a file is always instant too.
+Every trash folder holds an empty `.ignore` file, which tells Jellyfin to skip it. **Empty trash**
+empties all of them.
 
 The database lives in `./data` next to `compose.yaml`. Copy your local `data/media-renamer.db`
 there to keep your TMDB choices and History.

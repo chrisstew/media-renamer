@@ -34,7 +34,7 @@ def tree(root: Path) -> set[str]:
 
 
 def roots(s: Settings) -> list[Path]:
-    return [s.movies_dir, s.tv_dir, s.trash_dir]
+    return [s.movies_dir, s.tv_dir, *s.trash_dirs]
 
 
 # --- duplicates ---------------------------------------------------------------
@@ -65,13 +65,13 @@ def test_replace_moves_old_copy_to_trash_and_undo_restores(tmp_path):
     result = apply_plan(plan, store, s.inbox)
     assert not result.failed
     assert old.read_text() == "new copy"
-    trashed = [p for p in s.trash_dir.rglob("*") if p.is_file()]
-    assert [p.read_text() for p in trashed] == ["old"]
+    trashed = [p for p in s.trash_for(old).rglob("*.mkv")]
+    assert [p.read_text() for p in trashed] == ["old"]  # in the Movies folder's own trash
 
     undo_run(result.run_id, store, roots(s))
     assert old.read_text() == "old"
     assert (s.inbox / "Arrival.2016.1080p.mkv").read_text() == "new copy"
-    assert trash_size(s.trash_dir)[0] == 0
+    assert trash_size(s.trash_dirs)[0] == 0
 
 
 def test_keep_sends_new_copy_and_sidecars_to_trash(tmp_path):

@@ -9,7 +9,6 @@ services:
     ports:
       - "8080:8080"
     environment:
-      MR_MEDIA_ROOT: /media
       MR_INBOX: /media/inbox
       MR_MOVIES_DIR: /media/Movies
       MR_TV_DIR: /media/TV
@@ -18,8 +17,11 @@ services:
       JELLYFIN_URL: ${JELLYFIN_URL:-}
       JELLYFIN_API_KEY: ${JELLYFIN_API_KEY:-}
     volumes:
-      # Mount the share's root as ONE volume so moves are instant renames, not copies.
-      - ${MEDIA_SHARE:-/mnt/media}:/media
+      # Each media folder is its own mount. Renames inside a folder are instant; moving a file
+      # from the inbox into Movies or TV is a copy, size check, then delete (see README).
+      - ${INBOX_DIR:-/mnt/media/inbox}:/media/inbox
+      - ${MOVIES_DIR:-/mnt/media/Movies}:/media/Movies
+      - ${TV_DIR:-/mnt/media/TV}:/media/TV
       # App database (cache, choices, undo journal) on local disk.
       - ./data:/data
     restart: unless-stopped

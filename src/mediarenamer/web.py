@@ -130,7 +130,7 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
 
     @app.post("/empty-trash")
     def do_empty_trash():
-        empty_trash(app.state.settings.trash_dir)
+        empty_trash(app.state.settings.trash_dirs)
         return RedirectResponse("/history", status_code=303)
 
     @app.post("/jellyfin-refresh")
@@ -152,7 +152,7 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
     @app.post("/undo")
     def undo(run_id: int = Form(...)):
         s: Settings = app.state.settings
-        undo_run(run_id, app.state.store, [s.movies_dir, s.tv_dir, s.trash_dir])
+        undo_run(run_id, app.state.store, [s.movies_dir, s.tv_dir, *s.trash_dirs])
         return RedirectResponse(f"/history?run={run_id}", status_code=303)
 
     @app.get("/history", response_class=HTMLResponse)
@@ -167,13 +167,14 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
         for mv in moves:
             mv["source_short"] = _rel(Path(mv["source"]), s.inbox.resolve(), s.inbox)
             target = Path(mv["target"])
-            if target.is_relative_to(s.trash_dir) or target.is_relative_to(s.trash_dir.resolve()):
-                inner = _rel(target, s.trash_dir.resolve(), s.trash_dir)
+            trash = s.in_trash(target)
+            if trash is not None:
+                inner = _rel(target, trash)
                 mv["target_short"] = "Trash/" + inner.split("/", 2)[-1].split("\\", 2)[-1]
             else:
                 mv["target_short"] = _rel(target, s.movies_dir.parent, s.tv_dir.parent)
         sel = next((r for r in runs if r["id"] == selected), None)
-        tcount, tbytes = trash_size(s.trash_dir)
+        tcount, tbytes = trash_size(s.trash_dirs)
         notice = app.state.notice if jf else None
         return TEMPLATES.TemplateResponse(
             request, "history.html",
@@ -210,8 +211,9 @@ def create_app(settings: Settings | None = None, client: TMDBClient | None = Non
             return _rel(path, *src_roots)
 
         def dst(path: Path) -> str:
-            if path.is_relative_to(s.trash_dir.resolve()):
-                return "Trash/" + _rel(path, s.trash_dir.resolve()).split("/", 2)[-1]
+            trash = s.in_trash(path)
+            if trash is not None:
+                return "Trash/" + _rel(path, trash).split("/", 2)[-1]
             return _rel(path, *libs)
 
         rows = []

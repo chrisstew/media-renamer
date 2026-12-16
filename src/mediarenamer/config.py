@@ -41,11 +41,39 @@ class Settings:
 
     @property
     def trash_dir(self) -> Path:
-        """Replaced, discarded and cleaned-up files go here, so every change can be undone.
-
-        It sits inside the inbox (hidden from the scan) so moves stay on the same share.
-        """
+        """The inbox's trash: cleaned-up leftovers and discarded inbox copies go here."""
         return self.inbox / TRASH_NAME
+
+    @property
+    def trash_dirs(self) -> list[Path]:
+        """Every trash folder: one hidden folder at the top of the inbox, Movies and TV.
+
+        Replaced, discarded and cleaned-up files go to the trash of the folder they are in, so
+        trashing a file is always an instant rename, even when the three folders are separate
+        mounts. Each one holds an empty ``.ignore`` file so Jellyfin skips it.
+        """
+        out: list[Path] = []
+        for root in (self.inbox, self.movies_dir, self.tv_dir):
+            t = root / TRASH_NAME
+            if t not in out:
+                out.append(t)
+        return out
+
+    def trash_for(self, path: Path) -> Path:
+        """The trash folder on the same mount as ``path``."""
+        for root in (self.movies_dir, self.tv_dir, self.inbox):
+            for r in (root, root.resolve()):
+                if path.is_relative_to(r):
+                    return root / TRASH_NAME
+        return self.trash_dir
+
+    def in_trash(self, path: Path) -> Path | None:
+        """The trash folder ``path`` is in, if any."""
+        for t in self.trash_dirs:
+            for r in (t, t.resolve()):
+                if path.is_relative_to(r):
+                    return r
+        return None
 
     @classmethod
     def from_env(cls) -> "Settings":

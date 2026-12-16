@@ -235,7 +235,6 @@ def build_plan(
                     matches[i] = res
 
     stamp = trash_stamp()
-    trash = settings.trash_dir / stamp
     libs = (settings.movies_dir, settings.tv_dir)
     targets = [_target(p, m, g.video.suffix, settings) for (g, p), m in zip(parsed_all, matches)]
     # Where each scanned video is headed. A library file that is moving somewhere else
@@ -270,11 +269,12 @@ def build_plan(
             item.decision = store.get_decision(item.id) if store is not None else None
             if item.decision == "replace":
                 item.moves = [
-                    Move(d, trash / "replaced" / _under(d, *libs), "replaced") for d in dupes
+                    Move(d, settings.trash_for(d) / stamp / "replaced" / _under(d, *libs), "replaced") for d in dupes
                 ] + item.moves
             elif item.decision == "keep":
                 item.moves = [
-                    Move(mv.source, trash / "discarded" / _under(mv.source, *roots), "discarded")
+                    Move(mv.source, settings.trash_for(mv.source) / stamp / "discarded" / _under(mv.source, *roots),
+                         "discarded")
                     for mv in [Move(group.video, target, "video")] + _sidecar_moves(group, target)
                 ]
             elif item.status == READY:
