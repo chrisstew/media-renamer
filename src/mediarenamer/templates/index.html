@@ -73,7 +73,7 @@
   {% for row in rows %}
     {% set cls = row.status|replace(' ', '-') %}
     {% set mt = row.match %}
-    <article class="item s-{{ cls }}" data-status="{{ cls }}" data-text="{{ (row.new_name ~ ' ' ~ row.old_name)|lower }}">
+    <article class="item s-{{ cls }}" id="item-{{ row.id }}" data-status="{{ cls }}" data-text="{{ (row.new_name ~ ' ' ~ row.old_name)|lower }}">
       <div class="check">{% if row.status == 'ready' %}<input type="checkbox" class="pick" name="ids" value="{{ row.id }}" form="apply-form" checked aria-label="Select">{% endif %}</div>
       <div class="poster">{{ poster_or_icon(row.kind, mt.chosen if mt else none) }}</div>
       <div class="body">
@@ -127,12 +127,12 @@
             {% else %}
             <span>Will <b>keep</b> the library copy. The new file goes to the trash.</span>
             {% endif %}
-            <form method="post" action="/decide"><input type="hidden" name="item" value="{{ row.id }}"><input type="hidden" name="choice" value="clear"><button class="btn small ghost">Change</button></form>
+            <form method="post" action="/decide" data-inplace><input type="hidden" name="item" value="{{ row.id }}"><input type="hidden" name="choice" value="clear"><button class="btn small ghost">Change</button></form>
           </div>
           {% else %}
           <div class="actions">
-            <form method="post" action="/decide"><input type="hidden" name="item" value="{{ row.id }}"><input type="hidden" name="choice" value="replace"><button class="btn small">Use the new one</button></form>
-            <form method="post" action="/decide"><input type="hidden" name="item" value="{{ row.id }}"><input type="hidden" name="choice" value="keep"><button class="btn small">Keep the library one</button></form>
+            <form method="post" action="/decide" data-inplace><input type="hidden" name="item" value="{{ row.id }}"><input type="hidden" name="choice" value="replace"><button class="btn small">Use the new one</button></form>
+            <form method="post" action="/decide" data-inplace><input type="hidden" name="item" value="{{ row.id }}"><input type="hidden" name="choice" value="keep"><button class="btn small">Keep the library one</button></form>
             <span class="y" style="color:var(--muted);font-size:12.5px">Nothing is deleted: the copy you don't keep goes to the trash, and Apply can be undone.</span>
           </div>
           {% endif %}
@@ -146,7 +146,7 @@
             {% if mt.candidates %}
             <div class="cands">
               {% for c in mt.candidates %}
-              <form class="cand{{ ' current' if mt.chosen and c.tmdb_id == mt.chosen.tmdb_id else '' }}" method="post" action="/choose">
+              <form class="cand{{ ' current' if mt.chosen and c.tmdb_id == mt.chosen.tmdb_id else '' }}" method="post" action="/choose" data-inplace>
                 <input type="hidden" name="key" value="{{ mt.key }}"><input type="hidden" name="kind" value="{{ mt.kind }}"><input type="hidden" name="tmdb_id" value="{{ c.tmdb_id }}">
                 {% if c.poster %}<img src="{{ img }}{{ c.poster }}" alt="" loading="lazy">{% else %}<span class="ph"></span>{% endif %}
                 <div class="info">
@@ -160,7 +160,7 @@
             {% else %}
             <div class="y">TMDB found nothing for “{{ row.search }}”.</div>
             {% endif %}
-            <form class="manual" method="post" action="/choose">
+            <form class="manual" method="post" action="/choose" data-inplace>
               <input type="hidden" name="key" value="{{ mt.key }}"><input type="hidden" name="kind" value="{{ mt.kind }}">
               <span>Not listed?</span>
               <input type="text" name="manual" placeholder="Paste a TMDB link or ID">
@@ -168,7 +168,7 @@
               <a href="https://www.themoviedb.org/search/{{ mt.kind }}?query={{ row.search|urlencode }}" target="_blank" rel="noopener">Search TMDB ↗</a>
             </form>
             {% if mt.how == 'chosen' %}
-            <form method="post" action="/forget" style="margin-top:8px"><input type="hidden" name="key" value="{{ mt.key }}"><button class="btn small ghost">Forget my choice</button></form>
+            <form method="post" action="/forget" data-inplace style="margin-top:8px"><input type="hidden" name="key" value="{{ mt.key }}"><button class="btn small ghost">Forget my choice</button></form>
             {% endif %}
           </div>
           {% endset %}
@@ -230,11 +230,12 @@
     document.getElementById('apply-n2').textContent = n;
     bar.classList.toggle('hidden', n === 0);
   }
-  document.querySelectorAll('input.pick').forEach(c => c.addEventListener('change', refreshCount));
-  const all = document.getElementById('pick-all');
-  if (all) all.addEventListener('change', () => {
-    document.querySelectorAll('.item:not([hidden]) input.pick').forEach(c => { c.checked = all.checked; });
-    refreshCount();
+  document.addEventListener('change', e => {
+    if (e.target.matches('input.pick')) refreshCount();
+    if (e.target.id === 'pick-all') {
+      document.querySelectorAll('.item:not([hidden]) input.pick').forEach(c => { c.checked = e.target.checked; });
+      refreshCount();
+    }
   });
 
   let filter = 'all';
@@ -252,13 +253,42 @@
     filter = b.dataset.f;
     applyFilter();
   }));
-  document.querySelectorAll('.fchip').forEach(b => b.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(b.dataset.path); } catch (e) { return; }
-    const note = document.getElementById('fcopied');
-    note.hidden = false;
-    clearTimeout(window._fc); window._fc = setTimeout(() => { note.hidden = true; }, 1500);
-  }));
   const qbox = document.getElementById('q');
   if (qbox) qbox.addEventListener('input', applyFilter);
+
+  // Choosing a match or a duplicate option updates the cards in place, so the page
+  // doesn't jump back to the top. Cards keep their position until the next Rescan.
+  const served = new Map();
+  document.querySelectorAll('article.item').forEach(el => served.set(el.id, el.outerHTML));
+  document.addEventListener('submit', async e => {
+    const form = e.target;
+    if (!form.matches('form[data-inplace]')) return;
+    e.preventDefault();
+    form.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    try {
+      const resp = await fetch(form.action, { method: 'POST', body: new FormData(form) });
+      const doc = new DOMParser().parseFromString(await resp.text(), 'text/html');
+      doc.querySelectorAll('article.item').forEach(fresh => {
+        const old = document.getElementById(fresh.id);
+        if (!old || served.get(fresh.id) === fresh.outerHTML) return;
+        const wasChecked = old.querySelector('input.pick')?.checked;
+        served.set(fresh.id, fresh.outerHTML);
+        const node = document.importNode(fresh, true);
+        old.replaceWith(node);
+        const pick = node.querySelector('input.pick');
+        if (pick && wasChecked === false) pick.checked = false;
+      });
+      doc.querySelectorAll('.tile').forEach(t => {
+        const mine = document.querySelector(`.tile[data-f="${t.dataset.f}"] .n`);
+        if (mine) mine.textContent = t.querySelector('.n').textContent;
+      });
+      const bar = document.getElementById('actionbar'), freshBar = doc.getElementById('actionbar');
+      if (!bar && freshBar) document.body.appendChild(document.importNode(freshBar, true));
+      applyFilter();
+      refreshCount();
+    } catch (err) {
+      form.submit();  // fall back to a normal page load
+    }
+  });
 </script>
 {% endblock %}
